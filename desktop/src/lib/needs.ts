@@ -1,4 +1,4 @@
-import type { Asset, LoadInfo, LoadState, NeededCode, Song } from "@/lib/api";
+import type { AssetRow, LoadInfo, LoadState, NeededCode, Song } from "@/lib/api";
 
 /** What an asset that names no expansion reads as: the backend leaves it out. */
 const PLAYS: LoadInfo = { kind: "scene", state: "plays", codes: [], archived: false };
@@ -35,7 +35,7 @@ export function worstLoad(states: (LoadState | undefined)[]): LoadState | null {
  * Why a row matched the search when its name did not. Says nothing unless it can name the field
  * that actually contains the query.
  */
-export function matchNote(asset: Asset, search: string, songs: Song[]): string {
+export function matchNote(asset: AssetRow, search: string, songs: Song[]): string {
   const q = search.trim().toLowerCase();
   if (!q || asset.fantom_name.toLowerCase().includes(q)) return "";
   const has = (text: string) => text.toLowerCase().includes(q);
@@ -54,7 +54,7 @@ export function matchNote(asset: Asset, search: string, songs: Song[]): string {
 }
 
 /** The zone a search matched a scene through (`zone 3: Name`), so selecting the scene lands there. */
-export function matchZone(asset: Asset, search: string, songs: Song[]): number | undefined {
+export function matchZone(asset: AssetRow, search: string, songs: Song[]): number | undefined {
   const found = /^zone (\d+):/.exec(matchNote(asset, search, songs));
   return found ? Number(found[1]) : undefined;
 }

@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use fantom_core::requirements::Holding;
 use fantom_library::catalog::{self, KindCounts, Stats};
@@ -20,9 +20,13 @@ use tauri::Manager;
 mod menu;
 
 /// The single open workspace, or none before one is chosen.
+///
+/// Behind an `Arc` so a command can hand it to a worker thread: SQLite work never runs on the
+/// thread that draws the window, and the one `Mutex` still serialises it, so queries cannot
+/// interleave.
 #[derive(Default)]
 struct AppState {
-    workspace: Mutex<Option<Workspace>>,
+    workspace: Arc<Mutex<Option<Workspace>>>,
 }
 
 /// Library errors reach the front end as plain strings — it shows them, it does not branch on
@@ -33,29 +37,45 @@ fn wrap<T>(result: fantom_library::Result<T>) -> CmdResult<T> {
     result.map_err(|e| e.to_string())
 }
 
-/// Run `f` against the open workspace, or say plainly that there isn't one.
-fn with<T>(
-    state: &tauri::State<'_, AppState>,
-    f: impl FnOnce(&Workspace) -> fantom_library::Result<T>,
-) -> CmdResult<T> {
-    let guard = state
-        .workspace
-        .lock()
-        .map_err(|_| "workspace lock poisoned")?;
-    let ws = guard.as_ref().ok_or("no workspace is open")?;
-    wrap(f(ws))
+/// Run `f` against the open workspace on a worker thread, or say plainly that there isn't one.
+///
+/// Every command that touches the catalog comes through here. A slow query then costs its own
+/// answer some time but never freezes the window, and keys held down meanwhile keep reaching it.
+async fn with<T, F>(state: &tauri::State<'_, AppState>, f: F) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&Workspace) -> fantom_library::Result<T> + Send + 'static,
+{
+    let slot = state.workspace.clone();
+    blocking(move || {
+        let guard = slot.lock().map_err(|_| "workspace lock poisoned")?;
+        let ws = guard.as_ref().ok_or("no workspace is open")?;
+        wrap(f(ws))
+    })
+    .await
 }
 
-fn with_mut<T>(
-    state: &tauri::State<'_, AppState>,
-    f: impl FnOnce(&mut Workspace) -> fantom_library::Result<T>,
+async fn with_mut<T, F>(state: &tauri::State<'_, AppState>, f: F) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut Workspace) -> fantom_library::Result<T> + Send + 'static,
+{
+    let slot = state.workspace.clone();
+    blocking(move || {
+        let mut guard = slot.lock().map_err(|_| "workspace lock poisoned")?;
+        let ws = guard.as_mut().ok_or("no workspace is open")?;
+        wrap(f(ws))
+    })
+    .await
+}
+
+/// Run blocking work off the async runtime's own threads.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> CmdResult<T> + Send + 'static,
 ) -> CmdResult<T> {
-    let mut guard = state
-        .workspace
-        .lock()
-        .map_err(|_| "workspace lock poisoned")?;
-    let ws = guard.as_mut().ok_or("no workspace is open")?;
-    wrap(f(ws))
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| format!("the library worker stopped: {e}"))?
 }
 
 /// Which installation this window belongs to.
@@ -116,26 +136,27 @@ fn info(app: &tauri::AppHandle, ws: &Workspace) -> fantom_library::Result<Worksp
 // ---- workspace -----------------------------------------------------------------------------
 
 #[tauri::command]
-fn open_workspace(
+async fn open_workspace(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     path: String,
     create: bool,
 ) -> CmdResult<WorkspaceInfo> {
     let path = PathBuf::from(path);
-    let mut ws = wrap(if create {
-        Workspace::open_or_create(&path)
-    } else {
-        Workspace::open(&path)
-    })?;
-    catch_up(&mut ws);
-    let info = wrap(info(&app, &ws))?;
-    *state
-        .workspace
-        .lock()
-        .map_err(|_| "workspace lock poisoned")? = Some(ws);
-    remember(&app, &info.path);
-    Ok(info)
+    let slot = state.workspace.clone();
+    blocking(move || {
+        let mut ws = wrap(if create {
+            Workspace::open_or_create(&path)
+        } else {
+            Workspace::open(&path)
+        })?;
+        catch_up(&mut ws);
+        let info = wrap(info(&app, &ws))?;
+        *slot.lock().map_err(|_| "workspace lock poisoned")? = Some(ws);
+        remember(&app, &info.path);
+        Ok(info)
+    })
+    .await
 }
 
 /// Fill in what an older catalog was written too early to know, from the files it already keeps.
@@ -160,7 +181,7 @@ fn catch_up(ws: &mut Workspace) {
 
 /// Reopen the workspace from last launch, if it is still where it was.
 #[tauri::command]
-fn resume_workspace(
+async fn resume_workspace(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> CmdResult<Option<WorkspaceInfo>> {
@@ -177,31 +198,33 @@ fn resume_workspace(
     }
     // A library that is there but will not open is exactly what the recovery screen exists for, so
     // the failure is reported rather than quietly replaced by the welcome screen.
-    let mut ws = wrap(Workspace::open(&path))?;
-    catch_up(&mut ws);
-    let info = wrap(info(&app, &ws))?;
-    *state
-        .workspace
-        .lock()
-        .map_err(|_| "workspace lock poisoned")? = Some(ws);
-    Ok(Some(info))
+    let slot = state.workspace.clone();
+    blocking(move || {
+        let mut ws = wrap(Workspace::open(&path))?;
+        catch_up(&mut ws);
+        let info = wrap(info(&app, &ws))?;
+        *slot.lock().map_err(|_| "workspace lock poisoned")? = Some(ws);
+        Ok(Some(info))
+    })
+    .await
 }
 
 #[tauri::command]
-fn workspace_info(
+async fn workspace_info(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> CmdResult<WorkspaceInfo> {
-    with(&state, |ws| info(&app, ws))
+    with(&state, move |ws| info(&app, ws)).await
 }
 
 #[tauri::command]
-fn close_workspace(state: tauri::State<'_, AppState>) -> CmdResult<()> {
-    *state
-        .workspace
-        .lock()
-        .map_err(|_| "workspace lock poisoned")? = None;
-    Ok(())
+async fn close_workspace(state: tauri::State<'_, AppState>) -> CmdResult<()> {
+    let slot = state.workspace.clone();
+    blocking(move || {
+        *slot.lock().map_err(|_| "workspace lock poisoned")? = None;
+        Ok(())
+    })
+    .await
 }
 
 /// Which installation this is, for a window that has no library open yet.
@@ -227,142 +250,170 @@ fn is_workspace(path: String) -> bool {
 // ---- importing -----------------------------------------------------------------------------
 
 #[tauri::command]
-fn import_files(
+async fn import_files(
     state: tauri::State<'_, AppState>,
     paths: Vec<String>,
     info: SourceInfo,
 ) -> CmdResult<ImportReport> {
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    with_mut(&state, |ws| fantom_library::import(ws, &paths, &info))
+    with_mut(&state, move |ws| fantom_library::import(ws, &paths, &info)).await
 }
 
 // ---- browsing ------------------------------------------------------------------------------
 
 #[tauri::command]
-fn list_assets(state: tauri::State<'_, AppState>, query: Query) -> CmdResult<Vec<Asset>> {
-    with(&state, |ws| catalog::assets(ws, &query))
+async fn list_assets(state: tauri::State<'_, AppState>, query: Query) -> CmdResult<Vec<AssetRow>> {
+    with(&state, move |ws| catalog::rows(ws, &query)).await
 }
 
 /// Scene and tone totals for a scope, ignoring its kind filter — what the filter itself shows.
 #[tauri::command]
-fn count_assets(state: tauri::State<'_, AppState>, query: Query) -> CmdResult<KindCounts> {
-    with(&state, |ws| catalog::counts(ws, &query))
+async fn count_assets(state: tauri::State<'_, AppState>, query: Query) -> CmdResult<KindCounts> {
+    with(&state, move |ws| catalog::counts(ws, &query)).await
 }
 
 /// What the current scope can be narrowed by — engines, models and expansions, factory or user.
 #[tauri::command]
-fn list_facets(state: tauri::State<'_, AppState>, query: Query) -> CmdResult<Facets> {
-    with(&state, |ws| catalog::facets(ws, &query))
+async fn list_facets(state: tauri::State<'_, AppState>, query: Query) -> CmdResult<Facets> {
+    with(&state, move |ws| catalog::facets(ws, &query)).await
 }
 
 /// Which library tone each played zone of a scene points at, and how sure that is.
 #[tauri::command]
-fn zone_links_for_scene(
+async fn zone_links_for_scene(
     state: tauri::State<'_, AppState>,
     scene_id: i64,
 ) -> CmdResult<Vec<links::ZoneLink>> {
-    with(&state, |ws| links::zones_of(ws, scene_id))
+    with(&state, move |ws| links::zones_of(ws, scene_id)).await
+}
+
+/// The scenes that play a tone, named, with the zones that do — what the tone pane lists.
+#[tauri::command]
+async fn used_in(
+    state: tauri::State<'_, AppState>,
+    tone_id: i64,
+    limit: usize,
+) -> CmdResult<UsedIn> {
+    with(&state, move |ws| catalog::used_in(ws, tone_id, limit)).await
 }
 
 /// The zones, across scenes, that play a tone.
 #[tauri::command]
-fn scenes_using(
+async fn scenes_using(
     state: tauri::State<'_, AppState>,
     tone_id: i64,
 ) -> CmdResult<Vec<links::ZoneLink>> {
-    with(&state, |ws| links::scenes_using(ws, tone_id))
+    with(&state, move |ws| links::scenes_using(ws, tone_id)).await
 }
 
 /// How many scenes play each tone that any scene plays.
 #[tauri::command]
-fn tone_use_counts(state: tauri::State<'_, AppState>) -> CmdResult<HashMap<i64, usize>> {
-    with(&state, |ws| Ok(links::use_counts(ws)?.as_ref().clone()))
+async fn tone_use_counts(state: tauri::State<'_, AppState>) -> CmdResult<HashMap<i64, usize>> {
+    with(&state, move |ws| {
+        Ok(links::use_counts(ws)?.as_ref().clone())
+    })
+    .await
 }
 
 /// For every scene and tone that names an expansion: whether it plays, waits on an owned
 /// expansion or needs one not owned, and the codes that decide it. Others are absent: they play.
 #[tauri::command]
-fn load_states(state: tauri::State<'_, AppState>) -> CmdResult<HashMap<i64, LoadInfo>> {
-    with(&state, catalog::load_states)
+async fn load_states(state: tauri::State<'_, AppState>) -> CmdResult<HashMap<i64, LoadInfo>> {
+    with(&state, catalog::load_states).await
 }
 
 #[tauri::command]
-fn get_asset(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<Asset> {
-    with(&state, |ws| catalog::asset(ws, id))
+async fn get_asset(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<Asset> {
+    with(&state, move |ws| catalog::asset(ws, id)).await
 }
 
 #[tauri::command]
-fn list_sources(
+async fn list_sources(
     state: tauri::State<'_, AppState>,
     include_archived: bool,
 ) -> CmdResult<Vec<Source>> {
-    with(&state, |ws| catalog::sources(ws, include_archived))
+    with(&state, move |ws| catalog::sources(ws, include_archived)).await
 }
 
 #[tauri::command]
-fn list_files(state: tauri::State<'_, AppState>, source_id: i64) -> CmdResult<Vec<LibraryFile>> {
-    with(&state, |ws| catalog::files(ws, source_id))
+async fn list_files(
+    state: tauri::State<'_, AppState>,
+    source_id: i64,
+) -> CmdResult<Vec<LibraryFile>> {
+    with(&state, move |ws| catalog::files(ws, source_id)).await
 }
 
 #[tauri::command]
-fn list_tags(state: tauri::State<'_, AppState>) -> CmdResult<Vec<Tag>> {
-    with(&state, catalog::tags)
+async fn list_tags(state: tauri::State<'_, AppState>) -> CmdResult<Vec<Tag>> {
+    with(&state, catalog::tags).await
 }
 
 #[tauri::command]
-fn list_songs(state: tauri::State<'_, AppState>, search: String) -> CmdResult<Vec<Song>> {
-    with(&state, |ws| catalog::songs(ws, &search))
+async fn list_songs(state: tauri::State<'_, AppState>, search: String) -> CmdResult<Vec<Song>> {
+    with(&state, move |ws| catalog::songs(ws, &search)).await
 }
 
 #[tauri::command]
-fn list_expansions(state: tauri::State<'_, AppState>) -> CmdResult<Vec<ExpansionEntry>> {
-    with(&state, catalog::expansions)
+async fn list_expansions(state: tauri::State<'_, AppState>) -> CmdResult<Vec<ExpansionEntry>> {
+    with(&state, catalog::expansions).await
 }
 
 #[tauri::command]
-fn set_expansion(
+async fn set_expansion(
     state: tauri::State<'_, AppState>,
     code: String,
     holding: Holding,
 ) -> CmdResult<()> {
-    with(&state, |ws| catalog::set_expansion(ws, &code, holding))
+    with(&state, move |ws| catalog::set_expansion(ws, &code, holding)).await
 }
 
 #[tauri::command]
-fn get_stats(state: tauri::State<'_, AppState>) -> CmdResult<Stats> {
-    with(&state, catalog::stats)
+async fn get_stats(state: tauri::State<'_, AppState>) -> CmdResult<Stats> {
+    with(&state, catalog::stats).await
 }
 
 // ---- editing -------------------------------------------------------------------------------
 
 #[tauri::command]
-fn rename_asset(state: tauri::State<'_, AppState>, id: i64, name: String) -> CmdResult<()> {
-    with(&state, |ws| catalog::rename_asset(ws, id, &name))
+async fn rename_asset(state: tauri::State<'_, AppState>, id: i64, name: String) -> CmdResult<()> {
+    with(&state, move |ws| catalog::rename_asset(ws, id, &name)).await
 }
 
 #[tauri::command]
-fn set_asset_note(state: tauri::State<'_, AppState>, id: i64, note: String) -> CmdResult<()> {
-    with(&state, |ws| catalog::set_asset_note(ws, id, &note))
+async fn set_asset_note(state: tauri::State<'_, AppState>, id: i64, note: String) -> CmdResult<()> {
+    with(&state, move |ws| catalog::set_asset_note(ws, id, &note)).await
 }
 
 #[tauri::command]
-fn archive_asset(state: tauri::State<'_, AppState>, id: i64, archived: bool) -> CmdResult<()> {
-    with(&state, |ws| catalog::archive_asset(ws, id, archived))
+async fn archive_asset(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    archived: bool,
+) -> CmdResult<()> {
+    with(&state, move |ws| catalog::archive_asset(ws, id, archived)).await
 }
 
 #[tauri::command]
-fn archive_source(state: tauri::State<'_, AppState>, id: i64, archived: bool) -> CmdResult<()> {
-    with(&state, |ws| catalog::archive_source(ws, id, archived))
+async fn archive_source(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    archived: bool,
+) -> CmdResult<()> {
+    with(&state, move |ws| catalog::archive_source(ws, id, archived)).await
 }
 
 #[tauri::command]
-fn add_tag(state: tauri::State<'_, AppState>, asset_id: i64, tag: String) -> CmdResult<()> {
-    with(&state, |ws| catalog::add_tag(ws, asset_id, &tag))
+async fn add_tag(state: tauri::State<'_, AppState>, asset_id: i64, tag: String) -> CmdResult<()> {
+    with(&state, move |ws| catalog::add_tag(ws, asset_id, &tag)).await
 }
 
 #[tauri::command]
-fn remove_tag(state: tauri::State<'_, AppState>, asset_id: i64, tag: String) -> CmdResult<()> {
-    with(&state, |ws| catalog::remove_tag(ws, asset_id, &tag))
+async fn remove_tag(
+    state: tauri::State<'_, AppState>,
+    asset_id: i64,
+    tag: String,
+) -> CmdResult<()> {
+    with(&state, move |ws| catalog::remove_tag(ws, asset_id, &tag)).await
 }
 
 /// A name the FANTOM would accept. Checked as the user types, so a rename never fails on save.
@@ -387,15 +438,16 @@ pub struct SongInput {
 }
 
 #[tauri::command]
-fn create_song(state: tauri::State<'_, AppState>, song: SongInput) -> CmdResult<i64> {
-    with(&state, |ws| {
+async fn create_song(state: tauri::State<'_, AppState>, song: SongInput) -> CmdResult<i64> {
+    with(&state, move |ws| {
         catalog::create_song(ws, &song.title, &song.artist, &song.song_key, &song.notes)
     })
+    .await
 }
 
 #[tauri::command]
-fn update_song(state: tauri::State<'_, AppState>, id: i64, song: SongInput) -> CmdResult<()> {
-    with(&state, |ws| {
+async fn update_song(state: tauri::State<'_, AppState>, id: i64, song: SongInput) -> CmdResult<()> {
+    with(&state, move |ws| {
         catalog::update_song(
             ws,
             id,
@@ -405,28 +457,37 @@ fn update_song(state: tauri::State<'_, AppState>, id: i64, song: SongInput) -> C
             &song.notes,
         )
     })
+    .await
 }
 
 #[tauri::command]
-fn delete_song(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
-    with(&state, |ws| catalog::delete_song(ws, id))
+async fn delete_song(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
+    with(&state, move |ws| catalog::delete_song(ws, id)).await
 }
 
 #[tauri::command]
-fn link_song(
+async fn link_song(
     state: tauri::State<'_, AppState>,
     song_id: i64,
     asset_id: i64,
     note: String,
 ) -> CmdResult<()> {
-    with(&state, |ws| {
+    with(&state, move |ws| {
         catalog::link_song(ws, song_id, asset_id, &note)
     })
+    .await
 }
 
 #[tauri::command]
-fn unlink_song(state: tauri::State<'_, AppState>, song_id: i64, asset_id: i64) -> CmdResult<()> {
-    with(&state, |ws| catalog::unlink_song(ws, song_id, asset_id))
+async fn unlink_song(
+    state: tauri::State<'_, AppState>,
+    song_id: i64,
+    asset_id: i64,
+) -> CmdResult<()> {
+    with(&state, move |ws| {
+        catalog::unlink_song(ws, song_id, asset_id)
+    })
+    .await
 }
 
 // ---- recent workspace ----------------------------------------------------------------------
@@ -494,6 +555,7 @@ pub fn run() {
             list_facets,
             zone_links_for_scene,
             scenes_using,
+            used_in,
             tone_use_counts,
             load_states,
             get_asset,

@@ -2,13 +2,13 @@ import { engineAccent } from "@/lib/accent";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Check, Copy, Search, TriangleAlert } from "lucide-react";
 import { ColHeader } from "@/components/ColHeader";
-import { api, type Asset, type ZoneDetail, type ZoneLink } from "@/lib/api";
+import { api, type Asset, type AssetRow, type UsedIn as UsedInList, type ZoneDetail, type ZoneLink } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { neededCodes, toneWaveCodes, zoneAddress, zoneNeedCodes } from "@/components/ZoneColumn";
+import { neededCodes, SETTLE, toneWaveCodes, zoneAddress, zoneNeedCodes } from "@/components/ZoneColumn";
 import { categoryName, note, pan, plural, range, signed } from "@/lib/format";
 
 /** `PR-A 0189`: where a built-in tone sits on the panel. */
-export function tonePrefix(tone: Asset): string {
+export function tonePrefix(tone: AssetRow): string {
   if (tone.detail.kind !== "tone") return "";
   const { bank, address } = tone.detail;
   return bank && address ? `${bank} ${String(address.pc + 1).padStart(4, "0")}` : (bank ?? "");
@@ -45,7 +45,7 @@ export function Cells({
 }
 
 /** The three identity cells of a tone: type, bank, category. */
-export function toneCells(tone: Asset | null, fallback: { engine: string; bank: string }) {
+export function toneCells(tone: AssetRow | null, fallback: { engine: string; bank: string }) {
   const d = tone?.detail.kind === "tone" ? tone.detail : null;
   return [
     {
@@ -61,7 +61,7 @@ export function toneCells(tone: Asset | null, fallback: { engine: string; bank: 
 const SHOWN_SCENES = 12;
 
 /** What a tone is, in one line: the engine, where it sits on the panel, and its category. */
-export function toneLine(tone: Asset): string {
+export function toneLine(tone: AssetRow): string {
   if (tone.detail.kind !== "tone") return "";
   const { engine, bank, address, category } = tone.detail;
   return [engine, bank && address ? `${bank} ${address.pc + 1}` : bank, category && categoryName(category)]
@@ -80,25 +80,24 @@ export function UsedIn({
   /** Marked as the one being looked at. */
   currentScene?: number;
 }) {
-  const [uses, setUses] = useState<{ scene: Asset; zones: number[] }[] | null>(null);
-  const [total, setTotal] = useState(0);
+  const [found, setFound] = useState<UsedInList | null>(null);
+  // Resting on a tone is what asks; walking past one does not.
   useEffect(() => {
     let live = true;
-    setUses(null);
-    void (async () => {
-      const links = await api.scenesUsing(toneId);
-      const byScene = new Map<number, number[]>();
-      for (const link of links) byScene.set(link.scene_id, [...(byScene.get(link.scene_id) ?? []), link.zone]);
-      const shown = [...byScene].slice(0, SHOWN_SCENES);
-      const scenes = await Promise.all(shown.map(([id]) => api.getAsset(id)));
-      if (!live) return;
-      setTotal(byScene.size);
-      setUses(shown.map(([, zones], i) => ({ scene: scenes[i]!, zones })));
-    })().catch(() => live && setUses([]));
+    setFound(null);
+    const timer = setTimeout(() => {
+      api
+        .usedIn(toneId, SHOWN_SCENES)
+        .then((list) => live && setFound(list))
+        .catch(() => live && setFound({ total: 0, scenes: [] }));
+    }, SETTLE);
     return () => {
       live = false;
+      clearTimeout(timer);
     };
   }, [toneId]);
+  const uses = found && found.scenes.map(({ id, name, zones }) => ({ scene: { id, fantom_name: name }, zones }));
+  const total = found?.total ?? 0;
 
   return (
     <section className="flex flex-col gap-1">
@@ -157,17 +156,23 @@ export function TonePane({
   const toneId = link && link.confidence !== "unresolved" ? link.tone_id : null;
   const [tone, setTone] = useState<Asset | null>(null);
   const [copied, setCopied] = useState(false);
+  // A tone is fetched once the selection rests on it, and never twice.
   useEffect(() => {
     let live = true;
-    setTone(null);
-    if (toneId !== null) {
-      api
-        .getAsset(toneId)
-        .then((found) => live && setTone(found))
-        .catch(() => {});
+    const kept = toneId === null ? undefined : api.peekTone(toneId);
+    setTone(kept ?? null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (toneId !== null && !kept) {
+      timer = setTimeout(() => {
+        api
+          .getTone(toneId)
+          .then((found) => live && setTone(found))
+          .catch(() => {});
+      }, SETTLE);
     }
     return () => {
       live = false;
+      clearTimeout(timer);
     };
   }, [toneId]);
 

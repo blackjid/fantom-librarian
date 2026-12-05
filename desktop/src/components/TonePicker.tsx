@@ -1,6 +1,6 @@
 import { engineAccent } from "@/lib/accent";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, message, type Asset, type Facet, type ZoneDetail } from "@/lib/api";
+import { api, message, type Asset, type AssetRow, type Facet, type ZoneDetail } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { categoryName, categoryOrder } from "@/lib/format";
 import { Check, ChevronDown } from "lucide-react";
@@ -42,16 +42,19 @@ export function TonePicker({
   onOpenScene: (sceneId: number, zone: number) => void;
 }) {
   const [type, setType] = useState<string | null>(zone.engine);
-  const [bank, setBank] = useState<string | null>(null);
+  // The zone's own bank is where the list opens. It is assumed to exist so the list can be asked
+  // for at once, alongside the facets, and dropped below if the library turns out not to have it.
+  const [bank, setBank] = useState<string | null>(() =>
+    zone.engine ? (zone.bank === USER ? USER : `${zone.engine} ${zone.bank}`) : null,
+  );
   const [category, setCategory] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [engines, setEngines] = useState<Facet[]>([]);
   const [models, setModels] = useState<Facet[]>([]);
-  const [ready, setReady] = useState(false);
-  const [found, setFound] = useState<Asset[]>([]);
+  const [found, setFound] = useState<AssetRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<Asset | null>(null);
+  const [preview, setPreview] = useState<AssetRow | null>(null);
   const [current, setCurrent] = useState<Asset | null>(null);
   const [currentReady, setCurrentReady] = useState(toneId === null);
   /** The cursor is in the list pane: its selection reads as the cursor, not as standby. */
@@ -69,7 +72,7 @@ export function TonePicker({
       .catch((e) => setError(message(e)));
     if (toneId !== null) {
       api
-        .getAsset(toneId)
+        .getTone(toneId)
         .then(setCurrent)
         .catch(() => {})
         .finally(() => setCurrentReady(true));
@@ -80,7 +83,6 @@ export function TonePicker({
     let live = true;
     if (!type) {
       setModels([]);
-      setReady(true);
       return;
     }
     api
@@ -90,10 +92,9 @@ export function TonePicker({
         setModels(all.models);
         if (presetBank.current) {
           const own = zone.bank === USER ? USER : `${zone.engine} ${zone.bank}`;
-          if (own === USER || all.models.some((m) => m.value === own)) setBank(own);
+          if (own !== USER && !all.models.some((m) => m.value === own)) setBank(null);
           presetBank.current = false;
         }
-        setReady(true);
       })
       .catch((e) => live && setError(message(e)));
     return () => {
@@ -103,7 +104,6 @@ export function TonePicker({
 
   // Only the newest answer may land, and typing waits a beat so a query is not sent per key.
   useEffect(() => {
-    if (!ready) return;
     let live = true;
     setLoading(true);
     const timer = setTimeout(
@@ -126,7 +126,7 @@ export function TonePicker({
       live = false;
       clearTimeout(timer);
     };
-  }, [ready, search, type, bank]);
+  }, [search, type, bank]);
 
   // Categories come from what the engine and bank hold, so a chip never leads to nothing.
   const categories = useMemo(() => {
@@ -154,7 +154,7 @@ export function TonePicker({
   );
   const shown = preview ?? current;
   /** Engine, bank and category are on the chips already; a row says what they do not. */
-  const summarize = (tone: Asset) => {
+  const summarize = (tone: AssetRow) => {
     if (tone.detail.kind !== "tone") return "";
     const d = tone.detail;
     const cat = !category && d.category ? categoryName(d.category) : null;
@@ -247,6 +247,7 @@ export function TonePicker({
                     chosen={type}
                     dot={(value) => engineAccent(value)}
                     onChoose={(value) => {
+                      presetBank.current = false;
                       setType(value);
                       setBank(null);
                       setCategory(null);
@@ -442,7 +443,7 @@ function Chips({
 }
 
 /** Where a tone comes from: the instrument's own bank, or the pack and slot of a file. */
-function Origin({ tone }: { tone: Asset }) {
+function Origin({ tone }: { tone: AssetRow }) {
   if (tone.origin === "factory") {
     return <>Built into the instrument</>;
   }

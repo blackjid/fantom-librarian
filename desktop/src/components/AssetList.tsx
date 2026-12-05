@@ -2,7 +2,7 @@ import { sceneAccent } from "@/lib/accent";
 import { useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Search, TriangleAlert } from "lucide-react";
-import type { Asset, LoadState, Song } from "@/lib/api";
+import type { AssetRow, LoadState, Song } from "@/lib/api";
 import { neededCodes } from "@/components/ZoneColumn";
 import { matchNote } from "@/lib/needs";
 import { categoryName } from "@/lib/format";
@@ -31,7 +31,7 @@ export const LOAD_MARK: Record<LoadState, { mark: string; label: string; classNa
 };
 
 /** The first two tones a scene's zones play, as the zones name them. */
-export function zoneSummary(asset: Asset): string {
+export function zoneSummary(asset: AssetRow): string {
   if (asset.detail.kind !== "scene") return "";
   return asset.detail.zones
     .filter((zone) => zone.state !== "unused" && zone.tone !== "—")
@@ -44,7 +44,7 @@ export function zoneSummary(asset: Asset): string {
  * What tells one tone from another of the same name: a built-in sound by its bank, one from a file
  * by the pack it came in and where it sat there.
  */
-export function toneSummary(asset: Asset): string {
+export function toneSummary(asset: AssetRow): string {
   if (asset.detail.kind !== "tone") return "";
   // One shape for both: engine, then the bank or pack, then the category. Slots are for the preview.
   const where = asset.origin === "factory" ? asset.detail.bank : asset.sources[0]?.source_name;
@@ -82,12 +82,12 @@ export function AssetList({
   keepB,
   summarize,
 }: {
-  assets: Asset[];
+  assets: AssetRow[];
   loading: boolean;
   selectedId: number | null;
-  onSelect: (asset: Asset) => void;
+  onSelect: (asset: AssetRow) => void;
   /** Enter or → on a row, which is also a click when `openOnClick` is set. */
-  onEnter?: (asset: Asset) => void;
+  onEnter?: (asset: AssetRow) => void;
   openOnClick?: boolean;
   search: string;
   onSearch: (value: string) => void;
@@ -115,7 +115,7 @@ export function AssetList({
   /** B is a shortcut here (browse similar tones), so it does not start a search. */
   keepB?: boolean;
   /** Replaces a row's second line, for a caller whose filters already say part of it. */
-  summarize?: (asset: Asset) => string;
+  summarize?: (asset: AssetRow) => string;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const filtered = Boolean(search) || Boolean(narrowed);
@@ -322,12 +322,12 @@ function Row({
   ref: (element: HTMLElement | null) => void;
   index: number;
   offset: number;
-  asset: Asset;
+  asset: AssetRow;
   selected: boolean;
   current: boolean;
   /** Why the row matched the search when its name did not. */
   matched: string;
-  summarize?: (asset: Asset) => string;
+  summarize?: (asset: AssetRow) => string;
   onSelect: () => void;
 }) {
   // A scene says what it plays; a tone says what it runs on. The rest is a column away.
