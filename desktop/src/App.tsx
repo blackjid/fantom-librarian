@@ -16,6 +16,7 @@ import {
 import { Welcome } from "@/components/Welcome";
 import { AssetList } from "@/components/AssetList";
 import { firstUsedZone, ZoneColumn } from "@/components/ZoneColumn";
+import { matchZone } from "@/lib/needs";
 import { TonePane } from "@/components/TonePane";
 import { TonePicker } from "@/components/TonePicker";
 import { ImportDialog } from "@/components/ImportDialog";
@@ -233,11 +234,11 @@ export default function App() {
     if (loading || loadedFor !== queryKey) return;
     // Nothing selected (an empty result just ended) also takes the first scene.
     if (scenes[0] && (!scene || (scene.id !== pinned && !scenes.some((a) => a.id === scene.id)))) {
-      choose(scenes[0]);
+      choose(scenes[0], matchZone(scenes[0], search, songs));
     } else if (scene && scene.id !== pinned && !scenes.some((a) => a.id === scene.id)) {
       choose(null);
     }
-  }, [scenes, loading, loadedFor, queryKey, scene?.id, pinned, choose]);
+  }, [scenes, loading, loadedFor, queryKey, scene?.id, pinned, choose, search, songs]);
 
   // The zones' tone links, for the rows and for the tone pane.
   useEffect(() => {
@@ -469,7 +470,7 @@ export default function App() {
             songs={songs}
             loading={loading}
             selectedId={scene?.id ?? null}
-            onSelect={(asset) => choose(asset)}
+            onSelect={(asset) => choose(asset, matchZone(asset, search, songs))}
             onEnter={() => {
               if (!scene) return;
               if (zone === null) setZone(firstUsedZone(scene));
@@ -516,6 +517,7 @@ export default function App() {
                 <DropdownMenuContent align="start" className="max-h-80 w-72 overflow-y-auto">
                   <DropdownMenuGroup>
                     <DropdownMenuItem
+                      className="text-xs"
                       onSelect={() => {
                         setPinned(null);
                         setSourceId(null);
@@ -533,6 +535,7 @@ export default function App() {
                         <DropdownMenuItem
                           key={s.id}
                           disabled={count === 0 && sourceId !== s.id}
+                          className="text-xs data-[disabled]:opacity-100 data-[disabled]:text-muted-foreground"
                           onSelect={() => {
                             setPinned(null);
                             setSourceId(s.id);

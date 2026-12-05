@@ -23,7 +23,6 @@ import {
 /** The bank chip for the user's own tones, which no built-in bank holds. */
 const USER = "USER";
 
-
 /**
  * Browse the library's tones from a zone, to look at alternatives to what it plays. It starts on
  * the zone's own engine, bank and category, and assigns nothing: the library is read-only.
@@ -153,6 +152,24 @@ export function TonePicker({
     [found, category],
   );
   const shown = preview ?? current;
+  /** Engine, bank and category are on the chips already; a row says what they do not. */
+  const summarize = (tone: Asset) => {
+    if (tone.detail.kind !== "tone") return "";
+    const d = tone.detail;
+    const cat = !category && d.category ? categoryName(d.category) : null;
+    const from = tone.sources[0];
+    const where =
+      tone.origin === "factory"
+        ? bank
+          ? null
+          : d.bank
+        : from
+          ? `${from.source_name} slot ${from.slot + 1}`
+          : null;
+    const parts = [type ? null : d.engine, where, cat].filter(Boolean);
+    if (parts.length === 0 && d.address) return String(d.address.pc + 1).padStart(4, "0");
+    return parts.join(" · ");
+  };
   const focusSearch = () => searchRef.current?.focus();
   /** From a chip: ↓ goes to the list, and a printable key goes on into the search. */
   const fromChip = {
@@ -220,6 +237,7 @@ export function TonePicker({
               searchPlaceholder="Search tones…"
               label="Tones"
               currentId={current?.id}
+              summarize={summarize}
               banner={
                 <div className="flex flex-col gap-1.5">
                   <Chips
@@ -308,12 +326,14 @@ export function TonePicker({
               <div className="flex flex-col gap-4">
                 <div className="flex flex-col gap-2">
                   <h3 className="flex items-baseline gap-2 text-[15px] leading-5 font-medium" data-selectable>
-                    <span className="shrink-0 font-mono text-[11px] font-normal text-muted-foreground">
-                      {tonePrefix(shown)}
-                    </span>
+                    {tonePrefix(shown) && (
+                      <span className="shrink-0 font-mono text-[11px] font-normal text-muted-foreground">
+                        {tonePrefix(shown)}
+                      </span>
+                    )}
                     <span className="truncate" title={shown.fantom_name}>{shown.fantom_name}</span>
                   </h3>
-                  <Cells cells={toneCells(shown, { engine: "—", bank: "—" })} columns={3} />
+                  <Cells cells={toneCells(shown, { engine: "—", bank: USER })} columns={3} />
                   <p className="text-xs text-muted-foreground">
                     {shown.id === current?.id && "Plays in this zone · "}
                     <Origin tone={shown} />
@@ -361,7 +381,7 @@ function Chips({
         ref={group}
         role="group"
         aria-label={label}
-        className="flex min-w-0 flex-wrap border-t border-l"
+        className="grid min-w-0 flex-1 grid-cols-[repeat(auto-fill,minmax(3.75rem,1fr))] border-t border-l"
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") {
             event.preventDefault();
@@ -392,7 +412,7 @@ function Chips({
               onChosen?.();
             }}
             className={cn(
-              "h-6 border-r border-b px-2 font-mono text-[11px] whitespace-nowrap outline-none focus-visible:outline-offset-[-2px]",
+              "h-6 truncate border-r border-b px-2 text-center font-mono text-[11px] whitespace-nowrap outline-none focus-visible:outline-offset-[-2px]",
               v.value === chosen
                 ? "bg-foreground text-background"
                 : "text-muted-foreground hover:text-foreground",

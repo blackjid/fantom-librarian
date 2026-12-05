@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import type { Asset, SceneDetail, ZoneDetail, ZoneLink, ZoneState } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { api, type Asset, type SceneDetail, type ZoneDetail, type ZoneLink, type ZoneState } from "@/lib/api";
 import { TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ColHeader } from "@/components/ColHeader";
@@ -38,6 +38,47 @@ export function neededCodes(detail: SceneDetail): string[] {
   const banks = detail.external_refs.map((ref) => ref.split(" ")[1] ?? ref);
   const waves = detail.requirements.wave_expansions.map((e) => e.product ?? `group id ${e.id}`);
   return [...new Set([...banks, ...waves])];
+}
+
+/** The wave expansions a tone's own samples come from, as product codes. */
+export function toneWaveCodes(tone: Asset): string[] {
+  return tone.detail.requirements.wave_expansions.map((e) => e.product ?? `group id ${e.id}`);
+}
+
+/** The scene's needed expansions that this zone is the reason for: its bank, or its tone's waves. */
+export function zoneNeedCodes(bank: string, sceneNeeds: string[], waves: string[]): string[] {
+  return [...new Set([...(sceneNeeds.includes(bank) ? [bank] : []), ...waves.filter((w) => sceneNeeds.includes(w))])];
+}
+
+/** A tone's wave codes never change while the library is open, so each is fetched once. */
+const waveCache = new Map<number, string[]>();
+
+/** Per zone, the wave expansions its linked tone needs; fills in as the tones load. */
+function useWaveCodes(links: Record<number, ZoneLink>): Record<number, string[]> {
+  const [codes, setCodes] = useState<Record<number, string[]>>({});
+  useEffect(() => {
+    let live = true;
+    const wanted = Object.values(links)
+      .filter((l) => l.tone_id !== null && l.confidence !== "unresolved")
+      .slice(0, 16);
+    const have = (): Record<number, string[]> =>
+      Object.fromEntries(wanted.flatMap((l) => (waveCache.has(l.tone_id!) ? [[l.zone, waveCache.get(l.tone_id!)!]] : [])));
+    setCodes(have());
+    for (const l of wanted) {
+      if (waveCache.has(l.tone_id!)) continue;
+      api
+        .getAsset(l.tone_id!)
+        .then((tone) => {
+          waveCache.set(l.tone_id!, toneWaveCodes(tone));
+          if (live) setCodes(have());
+        })
+        .catch(() => {});
+    }
+    return () => {
+      live = false;
+    };
+  }, [links]);
+  return codes;
 }
 
 /** The address a zone holds, for a tone the library cannot name. */
@@ -121,6 +162,7 @@ function Zones({
   const fold = unused.length >= 2 && !showUnused;
   const zones = fold ? detail.zones.filter((z) => z.state !== "unused") : detail.zones;
   const needs = neededCodes(detail);
+  const waves = useWaveCodes(links);
   const rows = useRef<HTMLUListElement | null>(null);
 
   function keep(next: number) {
@@ -215,7 +257,7 @@ function Zones({
               zone={z}
               link={links[z.number]}
               selected={z.number === zone && !onFold}
-              needs={needs.includes(z.bank)}
+              needs={zoneNeedCodes(z.bank, needs, waves[z.number] ?? [])}
               groups={detail.groups.filter((g) => g.zones.includes(z.number)).map((g) => g.number)}
               onSelect={() => {
                 setOnFold(false);
@@ -242,23 +284,27 @@ function Zones({
             </li>
           )}
         </ul>
+        <Legend
+          states={detail.zones.filter((z) => !fold || z.state !== "unused").map((z) => z.state)}
+        />
       </div>
-      <Legend />
     </>
   );
 }
 
-/** What each key-strip style means, one line under the rows. */
-function Legend() {
+/** What each key-strip style means, under the rows; only the styles this scene uses. */
+function Legend({ states }: { states: ZoneState[] }) {
+  const present = (["on", "muted", "grouped", "off"] as const).filter((state) => states.includes(state));
+  if (present.every((state) => state === "on")) return null;
   return (
     <p
-      className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-3 py-1.5 font-mono text-[11px] text-muted-foreground"
+      className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 font-mono text-[11px] text-muted-foreground"
       aria-label="Key strip styles"
     >
-      {(["on", "muted", "grouped", "off"] as const).map((state) => (
+      {present.map((state) => (
         <span key={state} className="flex items-center gap-1.5">
-          <span className="block w-8">
-            <KeyStrip low={60} high={71} state={state} />
+          <span className="block w-14">
+            <KeyStrip low={40} high={88} state={state} plain />
           </span>
           {{ on: "on", muted: "muted", grouped: "by group", off: "off" }[state]}
         </span>
@@ -290,7 +336,7 @@ const NOTES_ALL = Array.from({ length: HIGHEST - LOWEST + 1 }, (_, i) => LOWEST 
 
 /** Rows share one grid: a number gutter, the key track, and the range text. */
 const GUTTER = "w-5 shrink-0";
-const RANGE = "w-[6.75rem] shrink-0";
+const RANGE = "w-[11rem] shrink-0";
 
 /** The axis above the rows: a label at every C, and the keyboard as a dim reference. */
 function KeyAxis() {
@@ -310,19 +356,16 @@ function KeyAxis() {
             </span>
           ))}
         </div>
-        <svg
-          viewBox={`0 0 ${WHITES} 10`}
-          preserveAspectRatio="none"
-          shapeRendering="crispEdges"
-          className="mt-0.5 block h-3 w-full"
-        >
-          {NOTES_ALL.filter((n) => !BLACK.has(n % 12)).map((n) => (
-            <rect key={n} x={left(n) + 0.06} y={0} width={0.88} height={10} className="fill-foreground/12" />
-          ))}
+        <div className="keys keys-axis relative mt-0.5 h-3">
+          <div className="absolute inset-0 keys-white" />
           {NOTES_ALL.filter((n) => BLACK.has(n % 12)).map((n) => (
-            <rect key={n} x={left(n)} y={0} width={BLACK_WIDTH} height={6} className="fill-background" />
+            <span
+              key={n}
+              className="keys-notch absolute top-0"
+              style={{ left: pct(left(n)), width: pct(BLACK_WIDTH), height: "55%" }}
+            />
           ))}
-        </svg>
+        </div>
       </div>
       <span className={RANGE} />
     </div>
@@ -332,51 +375,57 @@ function KeyAxis() {
 /** Key-strip colour by state: the data colour and how much of it is lit. */
 const LIT: Record<ZoneState, { c: string; a: number }> = {
   on: { c: "var(--tone)", a: 100 },
-  muted: { c: "var(--tone)", a: 42 },
-  grouped: { c: "var(--tone)", a: 70 },
-  off: { c: "var(--foreground)", a: 28 },
-  unused: { c: "var(--foreground)", a: 16 },
+  muted: { c: "var(--tone)", a: 45 },
+  grouped: { c: "var(--tone)", a: 80 },
+  off: { c: "var(--foreground)", a: 25 },
+  unused: { c: "var(--foreground)", a: 14 },
 };
 
+/** A zone this narrow is drawn as a block and a tick, so it can still be seen. */
+const NARROW = 3;
+
 /**
- * A mini keyboard across A0–C8: the keys inside the range are lit, the rest dim. A zone waiting
- * on a group lights every other key, so it reads as hatched.
+ * The FANTOM's own key strip: keys of one width with no gaps, the range shown by brightness alone.
+ * Outside the range is a dim track; inside is a lit run with the black keys as shallow notches.
  */
-function KeyStrip({ low, high, state }: { low: number; high: number; state: ZoneState }) {
+function KeyStrip({
+  low,
+  high,
+  state,
+  plain = false,
+}: {
+  low: number;
+  high: number;
+  state: ZoneState;
+  /** No notches, for a swatch too small to show them. */
+  plain?: boolean;
+}) {
   const lit = LIT[state];
-  const inside = (n: number) => n >= low && n <= high;
+  const from = Math.max(0, whitesBelow(low) - (BLACK.has(low % 12) ? BLACK_WIDTH / 2 : 0));
+  const to = Math.min(WHITES, whitesBelow(high) + (BLACK.has(high % 12) ? BLACK_WIDTH / 2 : 1));
+  const narrow = high - low + 1 <= NARROW;
+  const mid = (from + to) / 2;
+  const style = narrow
+    ? { left: pct(mid), width: 6, marginLeft: -3 }
+    : { left: pct(from), width: pct(to - from) };
   return (
-    <svg
-      viewBox={`0 0 ${WHITES} 10`}
-      preserveAspectRatio="none"
-      shapeRendering="crispEdges"
-      className="keystrip block h-2.5 w-full"
+    <span
+      className="keys relative block h-2.5 w-full"
       style={{ "--lit-c": lit.c, "--lit-a": `${lit.a}%` } as React.CSSProperties}
     >
-      {NOTES_ALL.filter((n) => !BLACK.has(n % 12)).map((n) => {
-        const on = inside(n) && (state !== "grouped" || whitesBelow(n) % 2 === 0);
-        return (
-          <rect
+      <span className="absolute inset-0 keys-out" />
+      <span className={cn("keys-lit absolute top-0 bottom-0", state === "grouped" && "keys-hatch")} style={style} />
+      {!narrow &&
+        !plain &&
+        NOTES_ALL.filter((n) => BLACK.has(n % 12) && n >= low && n <= high).map((n) => (
+          <span
             key={n}
-            x={left(n) + 0.06}
-            y={0}
-            width={0.88}
-            height={10}
-            style={{ fill: on ? "var(--lit-w)" : inside(n) ? "var(--w-mid)" : "var(--w-out)" }}
+            className="keys-notch absolute top-0"
+            style={{ left: pct(left(n)), width: pct(BLACK_WIDTH), height: "55%" }}
           />
-        );
-      })}
-      {NOTES_ALL.filter((n) => BLACK.has(n % 12)).map((n) => (
-        <rect
-          key={n}
-          x={left(n)}
-          y={0}
-          width={BLACK_WIDTH}
-          height={6}
-          style={{ fill: inside(n) ? "var(--b-in)" : "var(--b-out)" }}
-        />
-      ))}
-    </svg>
+        ))}
+      {narrow && <span className="keys-tick absolute top-0 bottom-0 w-px" style={{ left: pct(mid) }} />}
+    </span>
   );
 }
 
@@ -391,7 +440,8 @@ function ZoneRow({
   zone: ZoneDetail;
   link: ZoneLink | undefined;
   selected: boolean;
-  needs: boolean;
+  /** The expansions this zone is why the scene needs. */
+  needs: string[];
   /** The keyboard groups that switch this zone on. */
   groups: number[];
   onSelect: () => void;
@@ -402,13 +452,12 @@ function ZoneRow({
   const low = Math.min(zone.key_low, zone.key_high);
   const high = Math.max(zone.key_low, zone.key_high);
   const velocity =
-    zone.velocity_low > 1 || zone.velocity_high < 127
-      ? ` · v${zone.velocity_low}–${zone.velocity_high}`
-      : "";
-  const keys = `${note(low)} · ${note(high)}${velocity}`;
-  const meta = [
-    `${zone.engine} · ${zone.bank}`,
-    groups.length > 0 ? groups.map((g) => `G${g}`).join("·") : null,
+    zone.velocity_low > 1 || zone.velocity_high < 127 ? `v${zone.velocity_low}–${zone.velocity_high}` : null;
+  const span = low === high ? note(low) : `${note(low)}–${note(high)}`;
+  const keys = [span, velocity].filter(Boolean).join(" ");
+  const side = [
+    keys,
+    groups.length > 0 ? groups.map((g) => `G${g}`).join(" ") : null,
     zone.state !== "on" ? state.label : null,
   ]
     .filter(Boolean)
@@ -419,7 +468,7 @@ function ZoneRow({
       role="option"
       aria-selected={selected}
       aria-label={unresolved ? zoneAddress(zone) : zone.tone}
-      className="relative"
+      className="relative border-b border-border/50"
     >
       <button
         type="button"
@@ -447,18 +496,18 @@ function ZoneRow({
               {link?.archived && <span className="text-muted-foreground sel-muted"> · archived</span>}
             </span>
           )}
-          <span className="max-w-[55%] shrink-0 truncate font-mono text-[11px] text-muted-foreground sel-muted">
-            {meta}
+          <span className="max-w-[40%] shrink-0 truncate font-mono text-[11px] text-muted-foreground sel-muted">
+            {zone.engine} · {zone.bank}
           </span>
-          {needs && (
+          {needs.length > 0 && (
             <TriangleAlert
               className="size-3 shrink-0 text-warn sel-warn"
               role="img"
-              aria-label={`Needs ${zone.bank}`}
+              aria-label={`Needs ${needs.join(", ")}`}
             />
           )}
         </span>
-        <span className="flex items-center gap-2" role="img" aria-label={`Keys ${keys}`}>
+        <span className="flex items-center gap-2" role="img" aria-label={`Keys ${side}`}>
           <span className={GUTTER} />
           <span className="min-w-0 flex-1">
             <KeyStrip low={low} high={high} state={zone.state} />
@@ -466,10 +515,11 @@ function ZoneRow({
           <span
             className={cn(
               RANGE,
-              "text-right font-mono text-[10px] leading-none whitespace-nowrap text-muted-foreground sel-muted",
+              "truncate text-right font-mono text-[10px] leading-none whitespace-nowrap text-muted-foreground sel-muted",
             )}
+            title={side}
           >
-            {keys}
+            {side}
           </span>
         </span>
       </button>

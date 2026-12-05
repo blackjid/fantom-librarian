@@ -3,7 +3,7 @@ import { ArrowUpRight, Check, Copy, Search, TriangleAlert } from "lucide-react";
 import { ColHeader } from "@/components/ColHeader";
 import { api, type Asset, type ZoneDetail, type ZoneLink } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { neededCodes, zoneAddress } from "@/components/ZoneColumn";
+import { neededCodes, toneWaveCodes, zoneAddress, zoneNeedCodes } from "@/components/ZoneColumn";
 import { categoryName, note, pan, plural, range, signed } from "@/lib/format";
 
 /** `PR-A 0189`: where a built-in tone sits on the panel. */
@@ -37,7 +37,7 @@ export function toneCells(tone: Asset | null, fallback: { engine: string; bank: 
   const d = tone?.detail.kind === "tone" ? tone.detail : null;
   return [
     { label: "Type", value: d?.engine ?? fallback.engine },
-    { label: "Bank", value: d?.bank ?? fallback.bank },
+    { label: "Bank", value: d?.bank ?? (tone ? "USER" : fallback.bank) },
     { label: "Category", value: d?.category ? categoryName(d.category) : "—" },
   ];
 }
@@ -87,7 +87,7 @@ export function UsedIn({
   return (
     <section className="flex flex-col gap-1">
       <h3 className="text-[11px] font-medium text-muted-foreground">
-        Used in {plural(uses === null ? 0 : total, "scene")}
+        Used in {uses === null ? "…" : plural(total, "scene")}
       </h3>
       {uses === null ? null : uses.length === 0 ? (
         <p className="text-xs text-muted-foreground">No scene plays this tone.</p>
@@ -174,7 +174,10 @@ export function TonePane({
         t.address.lsb === zone.lsb &&
         t.address.pc === zone.pc,
     );
-  const needs = scene.detail.kind === "scene" && neededCodes(scene.detail).includes(zone.bank);
+  const needs =
+    scene.detail.kind === "scene"
+      ? zoneNeedCodes(zone.bank, neededCodes(scene.detail), tone ? toneWaveCodes(tone) : [])
+      : [];
   const probable = link?.confidence === "probable";
   // Until the link has loaded, the zone's own name is the best there is.
   const unresolved = link !== undefined && toneId === null;
@@ -231,7 +234,7 @@ export function TonePane({
             ) : (
               <>
                 <h3 className="flex items-baseline gap-2 text-[15px] leading-5 font-medium" data-selectable>
-                  {tone && (
+                  {tone && tonePrefix(tone) && (
                     <span className="shrink-0 font-mono text-[11px] font-normal text-muted-foreground">
                       {tonePrefix(tone)}
                     </span>
@@ -247,10 +250,10 @@ export function TonePane({
                   )}
                 </h3>
                 <Cells cells={toneCells(tone, zone)} columns={3} />
-                {needs && (
+                {needs.length > 0 && (
                   <p className="flex items-center gap-1.5 text-xs text-warn">
                     <TriangleAlert className="size-3 shrink-0" aria-hidden />
-                    Needs expansion {zone.bank}
+                    Needs {needs.join(", ")}
                   </p>
                 )}
                 {probable && (

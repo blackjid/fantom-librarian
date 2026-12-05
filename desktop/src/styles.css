@@ -278,20 +278,51 @@
 .group\/col[data-focused="true"] .sel-row[data-selected="true"] .sel-warn {
   color: var(--cursor-foreground);
 }
-/* Mini keyboards: --lit-c and --lit-a come from the zone's state. */
-.keystrip {
-  --lit-w: color-mix(in oklch, var(--lit-c) var(--lit-a), transparent);
-  --w-mid: color-mix(in oklch, var(--tone) 18%, transparent);
-  --w-out: color-mix(in oklch, var(--foreground) 9%, transparent);
-  --b-in: color-mix(in oklch, var(--lit-w), black 40%);
-  --b-out: color-mix(in oklch, var(--background) 70%, transparent);
+/* Key strips: uniform keys, no gaps; the range is shown by brightness. --lit-c and --lit-a come
+   from the zone's state. Everything derives from the foreground, so light and dark both read as
+   a keyboard (white keys lighter than black ones). */
+.keys {
+  --lit: color-mix(in oklch, var(--lit-c, var(--foreground)) var(--lit-a, 100%), transparent);
+  --out: color-mix(in oklch, var(--foreground) 7%, transparent);
+  --notch: color-mix(in oklch, var(--lit) 55%, var(--panel));
+  --tick: var(--foreground);
 }
-.group\/col[data-focused="true"] .sel-row[data-selected="true"] .keystrip {
-  --lit-c: var(--cursor-foreground) !important;
-  --w-mid: color-mix(in oklch, var(--cursor-foreground) 35%, transparent);
-  --w-out: color-mix(in oklch, var(--cursor-foreground) 15%, transparent);
-  --b-in: color-mix(in oklch, var(--cursor), black 55%);
-  --b-out: color-mix(in oklch, var(--cursor), black 45%);
+.keys-out {
+  background: var(--out);
+}
+.keys-lit {
+  background: var(--lit);
+}
+.keys-hatch {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 3px,
+    color-mix(in oklch, var(--panel) 20%, transparent) 3px 5px
+  );
+}
+.keys-notch {
+  background: var(--notch);
+}
+.keys-tick {
+  background: var(--tick);
+}
+.keys-axis {
+  --white: color-mix(in oklch, var(--foreground) 6%, transparent);
+  --notch: color-mix(in oklch, var(--foreground) 22%, var(--panel));
+}
+.dark .keys-axis {
+  --white: color-mix(in oklch, var(--foreground) 14%, transparent);
+  --notch: color-mix(in oklch, var(--foreground) 4%, var(--panel));
+}
+.keys-white {
+  background: var(--white);
+}
+/* The cursor row: one calm silhouette on the cursor fill. */
+.group\/col[data-focused="true"] .sel-row[data-selected="true"] .keys {
+  --lit: color-mix(in oklch, var(--cursor-foreground) 85%, transparent);
+  --out: transparent;
+  --notch: color-mix(in oklch, var(--cursor), black 20%);
+  --tick: color-mix(in oklch, var(--cursor), black 35%);
 }
 .sel-row:not([data-selected="true"]):hover .sel-muted {
   color: var(--foreground);

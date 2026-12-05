@@ -52,3 +52,9 @@ export function matchNote(asset: Asset, search: string, songs: Song[]): string {
   if (has(asset.imported_name)) return `imported as ${asset.imported_name}`;
   return "";
 }
+
+/** The zone a search matched a scene through (`zone 3: Name`), so selecting the scene lands there. */
+export function matchZone(asset: Asset, search: string, songs: Song[]): number | undefined {
+  const found = /^zone (\d+):/.exec(matchNote(asset, search, songs));
+  return found ? Number(found[1]) : undefined;
+}
