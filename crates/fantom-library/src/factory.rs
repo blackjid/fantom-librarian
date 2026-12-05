@@ -18,7 +18,8 @@ use crate::{now, Result};
 /// Add every bundled factory and expansion sound the catalog does not already hold, and report
 /// how many were added.
 ///
-/// Idempotent: each sound is identified by its address, so a second run inserts nothing. Cheap
+/// Idempotent: each sound is identified by its address, so a second run inserts nothing (and
+/// re-syncs the category of rows seeded earlier). Cheap
 /// enough to call on every open. Inventory is deliberately not consulted here: uninstalling an
 /// expansion must not discard a factory row the player has annotated or linked to a song. The
 /// catalog query decides whether a row needs an expansion that is not currently installed.
@@ -45,6 +46,7 @@ fn insert(
 ) -> Result<usize> {
     let engine = sound.engine();
     let detail = detail(sound, product);
+    let identity = identity(sound, product);
     let rows = tx.execute(
         "INSERT OR IGNORE INTO assets
            (kind, identity_hash, fantom_name, imported_name, memo, engine, detail, origin,
@@ -52,13 +54,25 @@ fn insert(
          VALUES (?1, ?2, ?3, ?3, '', ?4, ?5, 'factory', ?6)",
         (
             AssetKind::Tone.as_str(),
-            identity(sound, product),
+            &identity,
             sound.name,
             engine.label(),
             serde_json::to_string(&detail).unwrap_or_else(|_| "{}".into()),
             at,
         ),
     )?;
+    if rows == 0 {
+        // Rows seeded from an older table may carry a category the table has since corrected.
+        tx.execute(
+            "UPDATE assets SET detail = json_set(detail, '$.category', ?2)
+              WHERE identity_hash = ?1 AND origin = 'factory'
+                AND json_extract(detail, '$.category') IS NOT ?2",
+            params![
+                identity,
+                (!sound.category.is_empty()).then_some(sound.category)
+            ],
+        )?;
+    }
     Ok(rows)
 }
 

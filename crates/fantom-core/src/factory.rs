@@ -107,6 +107,21 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
+    fn categories_are_one_clean_label() {
+        // A PDF's second column can bleed into the first; that left `Bank No. Tone Name` and a
+        // second `24:` in some categories.
+        for sound in all() {
+            let c = sound.category;
+            assert!(
+                !c.contains("Bank") && !c.contains("  "),
+                "{}: {c:?}",
+                sound.name
+            );
+            assert!(c.matches(':').count() <= 1, "{}: {c:?}", sound.name);
+        }
+    }
+
+    #[test]
     fn every_built_in_bank_is_one_this_version_can_name() {
         // A row whose address no engine claims would show up in a library as `Unknown` with no
         // bank — the one outcome worth failing the build over.

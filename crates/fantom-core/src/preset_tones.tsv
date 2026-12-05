@@ -1619,8 +1619,8 @@ tone_id	bank	number	name	category
 19718	PR-D	1031	Tekno Ld 25	34:Synth Lead
 19719	PR-D	1032	Tekno Ld 26	34:Synth Lead
 19720	PR-D	1033	Tekno Ld 27	34:Synth Lead
-19721	PR-D	1034	Tekno Ld 28	34:Synth Lead                                                       24:Ensemble
-19722	PR-D	1035	Tekno Ld 29	34:Synth Lead                                                          Strings
+19721	PR-D	1034	Tekno Ld 28	34:Synth Lead
+19722	PR-D	1035	Tekno Ld 29	34:Synth Lead
 19723	PR-D	1036	Tekno Ld 30	34:Synth Lead
 19724	PR-D	1037	Tekno Ld 31	34:Synth Lead
 19725	PR-D	1038	Tekno Ld 32	34:Synth Lead
@@ -1630,7 +1630,7 @@ tone_id	bank	number	name	category
 19729	PR-D	1042	Tekno Ld 36	34:Synth Lead
 19730	PR-D	1043	JP80 Ring-80	34:Synth Lead
 19731	PR-D	1044	Distroubled	34:Synth Lead
-19732	PR-D	1045	Hover Dive 1	34:Synth Lead        Bank   No.     Tone Name      MSB   LSB   PC    Category
+19732	PR-D	1045	Hover Dive 1	34:Synth Lead
 19733	PR-D	1046	Hover Dive 2	34:Synth Lead
 19734	PR-D	1047	OhWowWow	34:Synth Lead
 19735	PR-D	1048	Broken Lead	34:Synth Lead
@@ -1918,28 +1918,28 @@ tone_id	bank	number	name	category
 20316	PR-E	221	Analog Lead	34:Synth Lead
 20317	PR-E	222	5th Lead	34:Synth Lead
 20318	PR-E	223	Flute	29:Flute
-20319	PR-E	224	Piccolo	29:Flute                                                              24:Ensemble
-20320	PR-E	225	VOX Flute	29:Flute                                                                 Strings
-20321	PR-E	226	Air Lead	29:Flute                                                              24:Ensemble
-20322	PR-E	227	Pan Pipes	29:Flute                                                                 Strings
-20323	PR-E	228	Airplaaane	38:Synth PolyKey                                                          24:Ensemble
+20319	PR-E	224	Piccolo	29:Flute
+20320	PR-E	225	VOX Flute	29:Flute
+20321	PR-E	226	Air Lead	29:Flute
+20322	PR-E	227	Pan Pipes	29:Flute
+20323	PR-E	228	Airplaaane	38:Synth PolyKey
 20324	PR-E	229	Taj Mahal	29:Flute
 20325	PR-E	230	Raya Shaku	29:Flute
-20326	PR-E	231	Oboe mf	28:Wind                                                               24:Ensemble
-20327	PR-E	232	Oboe Express	28:Wind                                                                  Strings
-20328	PR-E	233	Clarinet mp	28:Wind                                                               24:Ensemble
-20329	PR-E	234	ClariExpress	28:Wind                                                                  Strings
-20330	PR-E	235	Mitzva Split	28:Wind                                                               24:Ensemble
+20326	PR-E	231	Oboe mf	28:Wind
+20327	PR-E	232	Oboe Express	28:Wind
+20328	PR-E	233	Clarinet mp	28:Wind
+20329	PR-E	234	ClariExpress	28:Wind
+20330	PR-E	235	Mitzva Split	28:Wind
 20331	PR-E	236	ChamberWinds	28:Wind
 20332	PR-E	237	ChamberWoods	28:Wind
 20333	PR-E	238	Film Orch	25:Orchestral
 20334	PR-E	239	Sop.Sax mf	30:Sax
-20335	PR-E	240	Alto Sax	30:Sax                                                               24:Ensemble
-20336	PR-E	241	AltoLead Sax	30:Sax                                                                  Strings
+20335	PR-E	240	Alto Sax	30:Sax
+20336	PR-E	241	AltoLead Sax	30:Sax
 20337	PR-E	242	Tenor Sax	30:Sax
-20338	PR-E	243	Baritone Sax	30:Sax                                                               24:Ensemble
-20339	PR-E	244	Take A Tenor	30:Sax                                                                  Strings
-20340	PR-E	245	Sax Section	30:Sax                                                               24:Ensemble
+20338	PR-E	243	Baritone Sax	30:Sax
+20339	PR-E	244	Take A Tenor	30:Sax
+20340	PR-E	245	Sax Section	30:Sax
 20341	PR-E	246	Bigband Sax	30:Sax
 20342	PR-E	247	Harmonica	13:Harmonica
 20343	PR-E	248	Harmo Blues	13:Harmonica
@@ -2444,9 +2444,9 @@ tone_id	bank	number	name	category
 21354	PR-E	747	SteppingPhsr	42:Pulsating
 21355	PR-E	748	Trance Fair	42:Pulsating
 21356	PR-E	749	GermanBounce	42:Pulsating
-21357	PR-E	750	Acid JaZZ	42:Pulsating                                                             24:Ensemble
-21358	PR-E	751	Cutter>ModWh	42:Pulsating                                                                Strings
-21359	PR-E	752	Blades	42:Pulsating                                                             24:Ensemble
+21357	PR-E	750	Acid JaZZ	42:Pulsating
+21358	PR-E	751	Cutter>ModWh	42:Pulsating
+21359	PR-E	752	Blades	42:Pulsating
 21360	PR-E	753	Mad Bender	42:Pulsating
 21361	PR-E	754	Shapeshifter	39:Synth FX
 21362	PR-E	755	ForestMoon	39:Synth FX
@@ -2840,17 +2840,17 @@ tone_id	bank	number	name	category
 22134	CMN	247	R&B Bass 2 Atk	21:Synth Bass
 22135	CMN	248	R&B Bass 3	21:Synth Bass
 22136	CMN	249	R&B Bass 3 w	21:Synth Bass
-22137	CMN	250	R&B Bass 4	21:Synth Bass                                                            24:Ensemble
-22138	CMN	251	MG Bass 1	21:Synth Bass                                                               Strings
-22139	CMN	252	MG Bass 1 w	21:Synth Bass                                                            24:Ensemble
-22140	CMN	253	MG Bass 1 Atk	21:Synth Bass                                                               Strings
-22141	CMN	254	MG Bass 2	21:Synth Bass                                                            24:Ensemble
+22137	CMN	250	R&B Bass 4	21:Synth Bass
+22138	CMN	251	MG Bass 1	21:Synth Bass
+22139	CMN	252	MG Bass 1 w	21:Synth Bass
+22140	CMN	253	MG Bass 1 Atk	21:Synth Bass
+22141	CMN	254	MG Bass 2	21:Synth Bass
 22142	CMN	255	MG Bass 2 w	21:Synth Bass
 22143	CMN	256	MG Bass 3	21:Synth Bass
-22272	CMN	257	MG Bass 4	21:Synth Bass                                                            24:Ensemble
-22273	CMN	258	MG Bass 5	21:Synth Bass                                                               Strings
-22274	CMN	259	New Reso Bs 1	21:Synth Bass                                                            24:Ensemble
-22275	CMN	260	New Reso Bs 1 w	21:Synth Bass                                                               Strings
+22272	CMN	257	MG Bass 4	21:Synth Bass
+22273	CMN	258	MG Bass 5	21:Synth Bass
+22274	CMN	259	New Reso Bs 1	21:Synth Bass
+22275	CMN	260	New Reso Bs 1 w	21:Synth Bass
 22276	CMN	261	New Reso Bs 2	21:Synth Bass
 22277	CMN	262	Reso Bass 1	21:Synth Bass
 22278	CMN	263	Rubber Bass	21:Synth Bass
@@ -2859,7 +2859,7 @@ tone_id	bank	number	name	category
 22281	CMN	266	Reso Bass 4	21:Synth Bass
 22282	CMN	267	Acid Bass 1	21:Synth Bass
 22283	CMN	268	Acid Bass 2	21:Synth Bass
-22284	CMN	269	Acid Bass 3	21:Synth Bass                                                            24:Ensemble
+22284	CMN	269	Acid Bass 3	21:Synth Bass
 22285	CMN	270	TB Bass 1	21:Synth Bass
 22286	CMN	271	TB Bass 2	21:Synth Bass
 22287	CMN	272	Flat Bass	21:Synth Bass
@@ -3576,9 +3576,9 @@ tone_id	bank	number	name	category
 23825	PR-A	146	Decompose	42:Pulsating
 23826	PR-A	147	LFO POLY MOD.F	42:Pulsating
 23827	PR-A	148	P5 Modulation	42:Pulsating
-23828	PR-A	149	Hyperion 4632	42:Pulsating                                                             24:Ensemble
-23829	PR-A	150	Swing	42:Pulsating                                                                Strings
-23830	PR-A	151	Angels Wings	42:Pulsating                                                             24:Ensemble
+23828	PR-A	149	Hyperion 4632	42:Pulsating
+23829	PR-A	150	Swing	42:Pulsating
+23830	PR-A	151	Angels Wings	42:Pulsating
 23831	PR-A	152	Dust Spark	42:Pulsating
 23832	PR-A	153	Bamboo	42:Pulsating
 23833	PR-A	154	Sickly Star	42:Pulsating
