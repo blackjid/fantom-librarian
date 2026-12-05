@@ -373,7 +373,7 @@ export default function App() {
     if (event.target === event.currentTarget) go(to);
   };
   const frame =
-    "group/col surface flex min-h-0 flex-col overflow-hidden rounded-2xl bg-panel transition-colors data-[focused=true]:border-primary/60";
+    "group/col flex min-h-0 flex-col overflow-hidden bg-panel";
 
   return (
     <div className="flex h-screen flex-col overflow-hidden">
@@ -381,7 +381,7 @@ export default function App() {
           starting on a child span does nothing. Clickable children still block the drag. */}
       <header
         data-tauri-drag-region="deep"
-        className="flex h-11 shrink-0 items-center gap-3 pr-3 pl-20"
+        className="flex h-11 shrink-0 items-center gap-3 border-b pr-3 pl-20"
       >
         <span className="text-sm font-medium">{workspace.name}</span>
         {/* Standing, so it cannot sit in the content flow — but it is a real warning, so it keeps
@@ -389,13 +389,13 @@ export default function App() {
         {workspace.installation === "development" && (
           <Badge
             variant="outline"
-            className="shrink-0 border-destructive/40 text-[10px] tracking-wide text-destructive uppercase"
+            className="h-4 shrink-0 border-destructive/40 px-1.5 font-mono text-[10px] tracking-wide text-destructive uppercase"
             title="The development installation. Changes it makes to this library are real — keep your own library in the installed app."
           >
             Dev
           </Badge>
         )}
-        <span className="truncate text-xs text-muted-foreground" title={workspace.path}>
+        <span className="truncate font-mono text-[11px] text-muted-foreground" title={workspace.path}>
           {workspace.path}
         </span>
         <div className="ml-auto flex items-center gap-2">
@@ -455,8 +455,8 @@ export default function App() {
         </Alert>
       )}
 
-      {/* Three columns, each its own surface: the one with focus is outlined, and the rest wait. */}
-      <div className="scroll-region-x flex min-h-0 flex-1 gap-2 overflow-x-auto px-2 pb-1.5">
+      {/* Three columns on one chassis, split by hairlines. The cursor fill marks the focused one. */}
+      <div className="scroll-region-x flex min-h-0 flex-1 gap-px overflow-x-auto border-b bg-border">
         <section
           data-focused={column === "scenes"}
           tabIndex={-1}
@@ -507,7 +507,7 @@ export default function App() {
                   <Button
                     variant="ghost"
                     size="xs"
-                    className="mt-1.5 -ml-2 max-w-full self-start text-muted-foreground"
+                    className="-ml-2 max-w-full self-start font-mono text-[11px] text-muted-foreground hover:bg-transparent hover:text-foreground"
                   >
                     <span className="truncate">From: {source?.name ?? "All imports"}</span>
                     <ChevronDown data-icon="inline-end" />
@@ -521,9 +521,9 @@ export default function App() {
                         setSourceId(null);
                       }}
                     >
-                      {sourceId === null && <Check />}
+                      <Check className={cn(sourceId !== null && "invisible")} />
                       All imports
-                      <span className="ml-auto pl-3 text-xs text-muted-foreground tabular-nums">
+                      <span className="ml-auto pl-3 font-mono text-[11px] text-muted-foreground">
                         {plural(workspace.stats.scenes, "scene")}
                       </span>
                     </DropdownMenuItem>
@@ -538,9 +538,9 @@ export default function App() {
                             setSourceId(s.id);
                           }}
                         >
-                          {sourceId === s.id && <Check />}
+                          <Check className={cn(sourceId !== s.id && "invisible")} />
                           <span className="truncate">{s.name}</span>
-                          <span className="ml-auto pl-3 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+                          <span className="ml-auto pl-3 font-mono text-[11px] whitespace-nowrap text-muted-foreground">
                             {count === 0 ? "no scenes" : plural(count, "scene")}
                           </span>
                         </DropdownMenuItem>
@@ -591,7 +591,7 @@ export default function App() {
         </section>
       </div>
 
-      <footer className="flex h-6 shrink-0 items-center justify-end gap-1 pr-3 pl-3 text-[11px] tabular-nums text-muted-foreground">
+      <footer className="flex h-[22px] shrink-0 items-center justify-end gap-1 px-3 font-mono text-[11px] text-muted-foreground">
         <span>
           {shown.length === total ? plural(total, "scene") : `${shown.length} of ${plural(total, "scene")}`}
         </span>

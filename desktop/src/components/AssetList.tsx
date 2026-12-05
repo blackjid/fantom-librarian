@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Search } from "lucide-react";
+import { Search, TriangleAlert } from "lucide-react";
 import type { Asset, LoadState, Song } from "@/lib/api";
 import { neededCodes } from "@/components/ZoneColumn";
 import { matchNote } from "@/lib/needs";
@@ -8,16 +8,11 @@ import { categoryName } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
-import { Skeleton } from "@/components/ui/skeleton";
+import { ColHeader } from "@/components/ColHeader";
 import { Spinner } from "@/components/ui/spinner";
+
+/** Scene and tone rows are one fixed height, so the rhythm is even. */
+const ROW = 40;
 
 /** The load mark on a scene row: plays, needs an owned expansion loaded, or needs one not owned. */
 export const LOAD_MARK: Record<LoadState, { mark: string; label: string; className: string }> = {
@@ -83,7 +78,6 @@ export function AssetList({
   banner,
   songs = [],
   currentId,
-  ring,
   keepB,
 }: {
   assets: Asset[];
@@ -116,8 +110,6 @@ export function AssetList({
   songs?: Song[];
   /** A row to mark as the one in play. */
   currentId?: number | null;
-  /** Ring the list while it has focus, for a list that has no column frame around it. */
-  ring?: boolean;
   /** B is a shortcut here (browse similar tones), so it does not start a search. */
   keepB?: boolean;
 }) {
@@ -131,7 +123,7 @@ export function AssetList({
   const virtual = useVirtualizer({
     count: assets.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 30,
+    estimateSize: () => ROW,
     overscan: 12,
     getItemKey: (index) => assets[index]?.id ?? index,
   });
@@ -182,31 +174,25 @@ export function AssetList({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-col p-3">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <h2 className="truncate text-sm font-medium">{title}</h2>
-          {loading && assets.length > 0 && <Spinner className="ml-auto size-3.5 shrink-0" />}
-          {total !== undefined && (
-            <span
-              className={cn(
-                "shrink-0 text-xs text-muted-foreground tabular-nums",
-                !(loading && assets.length > 0) && "ml-auto",
-              )}
-            >
-              {assets.length === total ? total : `${assets.length} of ${total}`}
-            </span>
-          )}
-        </div>
-
-        <div className="relative mt-2">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+      <ColHeader
+        title={title}
+        meta={
+          <>
+            {loading && assets.length > 0 && <Spinner className="mr-2 inline size-3 align-[-2px]" />}
+            {total !== undefined && (assets.length === total ? total : `${assets.length} of ${total}`)}
+          </>
+        }
+      />
+      <div className="flex flex-col gap-1.5 border-b px-3 py-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             ref={searchRef}
             value={search}
             onChange={(e) => onSearch(e.target.value)}
             placeholder={searchPlaceholder}
             aria-label={searchPlaceholder}
-            className="pl-8"
+            className="pl-7"
             onKeyDown={(e) => {
               // Down out of the search field lands on the list without a mouse.
               if (e.key === "ArrowDown") {
@@ -231,46 +217,39 @@ export function AssetList({
         aria-busy={loading}
         className={cn(
           "scroll-region flex-1 transition-opacity",
-          ring && "focus-within:ring-2 focus-within:ring-ring/60 focus-within:ring-inset",
           loading && assets.length > 0 && "opacity-60",
         )}
       >
         {loading && assets.length === 0 ? (
-          <div className="flex flex-col gap-2 p-3">
-            {Array.from({ length: 8 }).map((_, i) => (
-              <Skeleton key={i} className="h-12 w-full" />
+          <div aria-hidden>
+            {Array.from({ length: 10 }).map((_, i) => (
+              <div key={i} className="border-b border-border/60" style={{ height: ROW }} />
             ))}
           </div>
         ) : assets.length === 0 ? (
-          <Empty className="py-16">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Search />
-              </EmptyMedia>
-              <EmptyTitle>
+          <div className="flex flex-col items-start gap-2 px-3 py-4 text-xs text-muted-foreground">
+            <p>
+              <span className="text-foreground">
                 {empty?.title ?? (search ? `No results for “${search}”` : "Nothing here")}
-              </EmptyTitle>
-              <EmptyDescription>
-                {empty?.description ??
-                  (filtered ? "Nothing matches." : "Import a pack or a backup to fill your library.")}
-              </EmptyDescription>
-            </EmptyHeader>
+              </span>
+              {" — "}
+              {empty?.description ??
+                (filtered ? "Nothing matches." : "Import a pack or a backup to fill your library.")}
+            </p>
             {/* An empty result the user cannot leave is a dead end: the way out goes with it. */}
             {filtered && (
-              <EmptyContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    onSearch("");
-                    onClearFilters?.();
-                  }}
-                >
-                  {narrowed ? "Clear filters" : "Clear search"}
-                </Button>
-              </EmptyContent>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  onSearch("");
+                  onClearFilters?.();
+                }}
+              >
+                {narrowed ? "Clear filters" : "Clear search"}
+              </Button>
             )}
-          </Empty>
+          </div>
         ) : (
           <ul
             ref={listRef}
@@ -283,7 +262,7 @@ export function AssetList({
             style={{ height: virtual.getTotalSize() }}
             // No ring anywhere: a ring around this element lands off-screen — it is as tall as
             // the whole virtual run — and the selected row's fill is the cue.
-            className="relative p-1.5 outline-none"
+            className="relative outline-none"
           >
             {virtual.getVirtualItems().map((item) => {
               const asset = assets[item.index];
@@ -348,35 +327,36 @@ function Row({
       data-index={index}
       role="option"
       aria-selected={selected}
-      className="absolute top-0 left-0 w-full px-1.5"
-      style={{ transform: `translateY(${offset}px)` }}
+      className="absolute top-0 left-0 w-full"
+      style={{ transform: `translateY(${offset}px)`, height: ROW }}
     >
       <button
         type="button"
         onClick={onSelect}
         tabIndex={-1}
+        data-selected={selected}
         className={cn(
-          // Selection is a fill; the rail beside it appears only while this column has focus.
-          "flex w-full flex-col rounded-md px-2.5 py-1 text-left transition-colors outline-none",
-          selected
-            ? "bg-accent shadow-[inset_2px_0_0_var(--muted-foreground)] group-data-[focused=true]/col:shadow-[inset_2px_0_0_var(--primary)]"
-            : "hover:bg-accent/50",
+          "sel-row flex w-full flex-col justify-center px-3 text-left outline-none",
           asset.archived_at && "opacity-50",
         )}
+        style={{ height: ROW }}
       >
-        <span className="flex items-baseline gap-2">
-          <span className="truncate text-sm font-medium text-foreground">{asset.fantom_name}</span>
-          {current && <span className="ml-auto shrink-0 text-xs text-tone">current</span>}
+        <span className="flex items-center gap-2">
+          <span className="truncate text-[13px] leading-4">{asset.fantom_name}</span>
+          {current && (
+            <span className="ml-auto shrink-0 font-mono text-[11px] text-tone sel-warn">current</span>
+          )}
           {needs && (
             <span
-              className="ml-auto shrink-0 text-xs text-warn"
+              className="ml-auto flex shrink-0 items-center gap-1 font-mono text-[11px] text-warn sel-warn"
               title={`Needs expansion: ${needs}`}
             >
-              ⚠ {needs}
+              <TriangleAlert className="size-3" aria-hidden />
+              {needs}
             </span>
           )}
         </span>
-        {summary && <span className="truncate text-xs text-muted-foreground">{summary}</span>}
+        <span className="truncate text-[11px] leading-4 text-muted-foreground sel-muted">{summary || "—"}</span>
       </button>
     </li>
   );

@@ -1,12 +1,14 @@
 import { useRef, useState } from "react";
 import type { Asset, SceneDetail, ZoneDetail, ZoneLink, ZoneState } from "@/lib/api";
+import { TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ColHeader } from "@/components/ColHeader";
 import { note, plural } from "@/lib/format";
 
 /** How each zone state reads. */
 export const ZONE_STATE: Record<ZoneState, { label: string; hint: string; className: string }> = {
   on: { label: "on", hint: "Switched on and sounding.", className: "text-muted-foreground" },
-  muted: { label: "muted", hint: "Switched on but muted.", className: "text-scene/70" },
+  muted: { label: "muted", hint: "Switched on but muted.", className: "text-muted-foreground" },
   grouped: {
     label: "by group",
     hint: "Switched off now, but a keyboard group switches it on.",
@@ -69,8 +71,8 @@ export function ZoneColumn({
   if (!scene || scene.detail.kind !== "scene") {
     return (
       <>
-        <Header title="Zones" />
-        <p className="px-4 py-2 text-sm text-muted-foreground">Select a scene to see its zones.</p>
+        <ColHeader title="Zones" />
+        <p className="px-3 py-2 text-xs text-muted-foreground">Select a scene to see its zones.</p>
       </>
     );
   }
@@ -88,17 +90,6 @@ export function ZoneColumn({
       onBack={onBack}
       onBrowse={onBrowse}
     />
-  );
-}
-
-function Header({ title, children }: { title: string; children?: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-0.5 p-3">
-      <h2 className="truncate text-sm font-medium">
-        {title}
-        {children}
-      </h2>
-    </div>
   );
 }
 
@@ -186,17 +177,20 @@ function Zones({
 
   return (
     <>
-      <div className="flex flex-col gap-0.5 p-3">
-        <h2 className="truncate text-sm font-medium" title={scene.fantom_name}>
+      <ColHeader title="Zones" meta={zones.length} />
+      <div className="flex flex-col gap-0.5 border-b px-3 py-2">
+        <h3 className="truncate text-[15px] leading-5 font-medium" title={scene.fantom_name} data-selectable>
           {scene.fantom_name}
-          <span className="font-normal text-muted-foreground"> · zones</span>
-        </h2>
-        <p className="truncate text-xs text-muted-foreground" title={scene.memo}>
+        </h3>
+        <p className="truncate font-mono text-[11px] text-muted-foreground" title={scene.memo}>
           {detail.bpm.toFixed(2)} BPM
           {scene.memo && ` · ${scene.memo}`}
         </p>
         {needs.length > 0 && (
-          <p className="mt-1 text-xs text-warn">⚠ Needs expansion: {needs.join(", ")}</p>
+          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-warn">
+            <TriangleAlert className="size-3 shrink-0" aria-hidden />
+            <span className="truncate">Needs expansion: {needs.join(", ")}</span>
+          </p>
         )}
       </div>
 
@@ -213,9 +207,8 @@ function Zones({
           aria-label="Zones"
           aria-activedescendant={onFold ? "zone-fold" : zone !== null ? `zone-${zone}` : undefined}
           onKeyDown={onKeyDown}
-          className="relative flex flex-col px-4 pt-1 pb-2 outline-none"
+          className="relative flex flex-col outline-none"
         >
-          <Octaves />
           {zones.map((z) => (
             <ZoneRow
               key={z.number}
@@ -232,24 +225,17 @@ function Zones({
             />
           ))}
           {fold && (
-            <li
-              id="zone-fold"
-              role="option"
-              aria-selected={onFold}
-              className="relative"
-            >
+            <li id="zone-fold" role="option" aria-selected={onFold} className="relative">
               <button
                 type="button"
                 tabIndex={-1}
+                data-selected={onFold}
                 onClick={() => {
                   setShowUnused(true);
                   setOnFold(false);
                   if (unused[0]) onZone(unused[0].number);
                 }}
-                className={cn(
-                  "-mx-2 w-[calc(100%+1rem)] rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground",
-                  onFold && "bg-accent/60 text-foreground",
-                )}
+                className="sel-row flex h-8 w-full items-center px-3 text-left text-xs text-muted-foreground outline-none hover:text-foreground"
               >
                 {plural(unused.length, "unused zone")}
               </button>
@@ -262,17 +248,18 @@ function Zones({
   );
 }
 
-/** What each bar style means, one calm line under the rows. */
+/** What each key-strip style means, one line under the rows. */
 function Legend() {
-  const swatch = "inline-block h-2 w-4 shrink-0 rounded-[2px] align-middle";
   return (
     <p
-      className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-2 text-[11px] text-muted-foreground"
-      aria-label="Bar styles"
+      className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-3 py-1.5 font-mono text-[11px] text-muted-foreground"
+      aria-label="Key strip styles"
     >
       {(["on", "muted", "grouped", "off"] as const).map((state) => (
         <span key={state} className="flex items-center gap-1.5">
-          <span className={cn(swatch, BAR[state])} aria-hidden />
+          <span className="block w-8">
+            <KeyStrip low={60} high={71} state={state} />
+          </span>
           {{ on: "on", muted: "muted", grouped: "by group", off: "off" }[state]}
         </span>
       ))}
@@ -282,7 +269,7 @@ function Legend() {
 
 /**
  * The axis is the instrument's own keyboard, A0 to C8: 52 white keys of equal width. A note sits
- * where its key does, so a bar's ends land on real keys; anything beyond is clipped.
+ * where its key does; a zone beyond either end is clipped.
  */
 const LOWEST = 21;
 const HIGHEST = 108;
@@ -296,87 +283,102 @@ const whitesBelow = (n: number) => {
   for (let k = LOWEST; k < n; k++) if (!BLACK.has(k % 12)) count++;
   return count;
 };
-/** A key's left and right edges on the axis, in white-key widths. */
+/** A key's left edge on the axis, in white-key widths. */
 const left = (n: number) => whitesBelow(n) - (BLACK.has(n % 12) ? BLACK_WIDTH / 2 : 0);
-const right = (n: number) => whitesBelow(n) + (BLACK.has(n % 12) ? BLACK_WIDTH / 2 : 1);
 const pct = (x: number) => `${(x / WHITES) * 100}%`;
-const clamp = (n: number) => Math.min(Math.max(n, LOWEST), HIGHEST);
+const NOTES_ALL = Array.from({ length: HIGHEST - LOWEST + 1 }, (_, i) => LOWEST + i);
 
-/** The axis above the rows: a label at every C, and the keyboard itself to read the notes by. */
+/** Rows share one grid: a number gutter, the key track, and the range text. */
+const GUTTER = "w-5 shrink-0";
+const RANGE = "w-[6.75rem] shrink-0";
+
+/** The axis above the rows: a label at every C, and the keyboard as a dim reference. */
 function KeyAxis() {
   const cs = Array.from({ length: 8 }, (_, i) => 24 + i * 12);
   return (
-    <div className="sticky top-0 z-10 bg-panel px-4 pt-1 pb-1.5" aria-hidden>
-      <div className="relative h-4 text-[10px] leading-4 tabular-nums">
-        {cs.map((n) => (
-          <span
-            key={n}
-            className={cn(
-              "absolute top-0 h-full pl-0.5",
-              n === 108 ? "border-r pr-0.5" : "border-l",
-              n === 60
-                ? "border-foreground/50 font-medium text-foreground"
-                : "border-border text-muted-foreground",
-            )}
-            style={n === 108 ? { right: 0 } : { left: pct(left(n)) }}
-          >
-            {note(n)}
-          </span>
-        ))}
-      </div>
-      <svg
-        viewBox={`0 0 ${WHITES} 10`}
-        preserveAspectRatio="none"
-        className="block h-3 w-full overflow-hidden rounded-[2px]"
-      >
-        {Array.from({ length: HIGHEST - LOWEST + 1 }, (_, i) => LOWEST + i)
-          .filter((n) => !BLACK.has(n % 12))
-          .map((n) => (
-            <rect
+    <div className="sticky top-0 z-10 flex gap-2 border-b bg-panel px-3 pt-1 pb-1.5" aria-hidden>
+      <span className={GUTTER} />
+      <div className="min-w-0 flex-1">
+        <div className="relative h-3.5 font-mono text-[10px] leading-[14px] text-muted-foreground">
+          {cs.map((n) => (
+            <span
               key={n}
-              x={left(n)}
-              y={0}
-              width={1}
-              height={10}
-              className="fill-panel-raised stroke-border dark:fill-foreground/60 dark:stroke-panel"
-              strokeWidth={1}
-              vectorEffect="non-scaling-stroke"
-            />
+              className="absolute top-0 h-full border-l border-border pl-0.5"
+              style={{ left: pct(left(n)) }}
+            >
+              {note(n)}
+            </span>
           ))}
-        {Array.from({ length: HIGHEST - LOWEST + 1 }, (_, i) => LOWEST + i)
-          .filter((n) => BLACK.has(n % 12))
-          .map((n) => (
-            <rect key={n} x={left(n)} y={0} width={BLACK_WIDTH} height={6} className="fill-foreground/80 dark:fill-background" />
+        </div>
+        <svg
+          viewBox={`0 0 ${WHITES} 10`}
+          preserveAspectRatio="none"
+          shapeRendering="crispEdges"
+          className="mt-0.5 block h-3 w-full"
+        >
+          {NOTES_ALL.filter((n) => !BLACK.has(n % 12)).map((n) => (
+            <rect key={n} x={left(n) + 0.06} y={0} width={0.88} height={10} className="fill-foreground/12" />
           ))}
-      </svg>
+          {NOTES_ALL.filter((n) => BLACK.has(n % 12)).map((n) => (
+            <rect key={n} x={left(n)} y={0} width={BLACK_WIDTH} height={6} className="fill-background" />
+          ))}
+        </svg>
+      </div>
+      <span className={RANGE} />
     </div>
   );
 }
 
-/** An octave line at every C, and a stronger one at middle C, behind the bars. */
-function Octaves() {
+/** Key-strip colour by state: the data colour and how much of it is lit. */
+const LIT: Record<ZoneState, { c: string; a: number }> = {
+  on: { c: "var(--tone)", a: 100 },
+  muted: { c: "var(--tone)", a: 42 },
+  grouped: { c: "var(--tone)", a: 70 },
+  off: { c: "var(--foreground)", a: 28 },
+  unused: { c: "var(--foreground)", a: 16 },
+};
+
+/**
+ * A mini keyboard across A0–C8: the keys inside the range are lit, the rest dim. A zone waiting
+ * on a group lights every other key, so it reads as hatched.
+ */
+function KeyStrip({ low, high, state }: { low: number; high: number; state: ZoneState }) {
+  const lit = LIT[state];
+  const inside = (n: number) => n >= low && n <= high;
   return (
-    <div className="pointer-events-none absolute inset-y-0 right-4 left-4" aria-hidden>
-      {Array.from({ length: 8 }, (_, i) => 24 + i * 12).map((n) => (
-        <div
+    <svg
+      viewBox={`0 0 ${WHITES} 10`}
+      preserveAspectRatio="none"
+      shapeRendering="crispEdges"
+      className="keystrip block h-2.5 w-full"
+      style={{ "--lit-c": lit.c, "--lit-a": `${lit.a}%` } as React.CSSProperties}
+    >
+      {NOTES_ALL.filter((n) => !BLACK.has(n % 12)).map((n) => {
+        const on = inside(n) && (state !== "grouped" || whitesBelow(n) % 2 === 0);
+        return (
+          <rect
+            key={n}
+            x={left(n) + 0.06}
+            y={0}
+            width={0.88}
+            height={10}
+            style={{ fill: on ? "var(--lit-w)" : inside(n) ? "var(--w-mid)" : "var(--w-out)" }}
+          />
+        );
+      })}
+      {NOTES_ALL.filter((n) => BLACK.has(n % 12)).map((n) => (
+        <rect
           key={n}
-          className={cn("absolute inset-y-0 w-px", n === 60 ? "bg-foreground/20" : "bg-border")}
-          style={{ left: pct(left(n)) }}
+          x={left(n)}
+          y={0}
+          width={BLACK_WIDTH}
+          height={6}
+          style={{ fill: inside(n) ? "var(--b-in)" : "var(--b-out)" }}
         />
       ))}
-    </div>
+    </svg>
   );
 }
-
-/** A bar by state: solid sounds, outlined is muted, hatched waits on a group, dim is off. */
-const BAR: Record<ZoneState, string> = {
-  on: "bg-tone/75",
-  muted: "bg-tone/20 ring-1 ring-tone/60 ring-inset",
-  grouped:
-    "bg-[repeating-linear-gradient(135deg,color-mix(in_oklab,var(--tone)_60%,transparent)_0_2px,transparent_2px_5px)] ring-1 ring-tone/50 ring-inset",
-  off: "bg-muted-foreground/30",
-  unused: "bg-muted-foreground/15",
-};
 
 function ZoneRow({
   zone,
@@ -399,21 +401,18 @@ function ZoneRow({
   const probable = link?.confidence === "probable";
   const low = Math.min(zone.key_low, zone.key_high);
   const high = Math.max(zone.key_low, zone.key_high);
-  // The bar is drawn on the 88 keys; a zone reaching past either end is clipped, with a hint.
-  const first = clamp(low);
-  const last = clamp(high);
-  const clipLow = low < LOWEST;
-  const clipHigh = high > HIGHEST;
-  const x0 = left(first);
-  const x1 = right(last);
   const velocity =
     zone.velocity_low > 1 || zone.velocity_high < 127
       ? ` · v${zone.velocity_low}–${zone.velocity_high}`
       : "";
-  const keys = `${note(low)}–${note(high)}${velocity}`;
-  // Wide bars carry their range; narrow ones put it on the roomier side.
-  const inside = x1 - x0 >= 26;
-  const labelRight = (x0 + x1) / 2 < WHITES / 2;
+  const keys = `${note(low)} · ${note(high)}${velocity}`;
+  const meta = [
+    `${zone.engine} · ${zone.bank}`,
+    groups.length > 0 ? groups.map((g) => `G${g}`).join("·") : null,
+    zone.state !== "on" ? state.label : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <li
       id={`zone-${zone.number}`}
@@ -426,75 +425,52 @@ function ZoneRow({
         type="button"
         tabIndex={-1}
         aria-label={unresolved ? zoneAddress(zone) : zone.tone}
+        data-selected={selected}
         onClick={onSelect}
         title={state.hint}
         className={cn(
-          "-mx-2 flex w-[calc(100%+1rem)] flex-col gap-1 rounded-md px-2 py-1.5 text-left text-sm transition-colors outline-none",
-          selected
-            ? "bg-accent/70 shadow-[inset_2px_0_0_var(--muted-foreground)] group-data-[focused=true]/col:bg-accent group-data-[focused=true]/col:shadow-[inset_2px_0_0_var(--primary)]"
-            : "hover:bg-accent/40",
+          "sel-row flex h-10 w-full flex-col justify-center gap-1 px-3 text-left outline-none",
           zone.state === "unused" && "text-muted-foreground",
         )}
       >
-        <span className="flex items-baseline gap-2">
-          <span className="w-4 shrink-0 text-xs text-muted-foreground tabular-nums">{zone.number}</span>
-          <span className="flex min-w-0 items-baseline gap-1.5">
-            {unresolved ? (
-              // The address is all the zone knows: no name, since none is certain.
-              <span className="truncate font-mono text-xs text-muted-foreground">{zoneAddress(zone)}</span>
-            ) : (
-              <span className={cn("truncate", selected ? "font-semibold" : "font-medium")}>
-                {probable && <span className="font-normal text-muted-foreground">≈ </span>}
-                {zone.tone}
-              </span>
-            )}
-            {link?.archived && <span className="shrink-0 text-xs text-muted-foreground">archived</span>}
-            {groups.length > 0 && (
-              <span
-                className="shrink-0 rounded-[3px] border px-1 text-[10px] leading-4 text-muted-foreground"
-                title={`Keyboard group ${groups.join(", ")} switches this zone on`}
-              >
-                {groups.map((g) => `G${g}`).join(" ")}
-              </span>
-            )}
-            {needs && (
-              <span className="shrink-0 text-warn" role="img" aria-label={`Needs ${zone.bank}`} title={`Needs ${zone.bank}`}>
-                ⚠
-              </span>
-            )}
-          </span>
-          <span className="ml-auto shrink-0 text-xs whitespace-nowrap text-muted-foreground">
-            {zone.engine} · {zone.bank}
-            {zone.state !== "on" && <span className={cn("ml-2", state.className)}>{state.label}</span>}
-          </span>
-        </span>
-        <span className="relative block h-3" role="img" aria-label={`Keys ${keys}`}>
-          <span
-            className={cn(
-              "absolute inset-y-0 flex min-w-[3px] items-center overflow-hidden rounded-[2px]",
-              BAR[zone.state],
-              selected && "outline-2 -outline-offset-1 outline-foreground/60",
-            )}
-            style={{ left: pct(x0), width: pct(x1 - x0) }}
-          >
-            {clipLow && <span className="absolute left-0.5 text-[9px] leading-none" aria-hidden>←</span>}
-            {clipHigh && <span className="absolute right-0.5 text-[9px] leading-none" aria-hidden>→</span>}
-            {inside && (
-              <span className="mx-auto rounded-[2px] bg-background/80 px-1 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap text-foreground">
-                {keys}
-              </span>
-            )}
-          </span>
-          {!inside && (
-            <span
-              className="absolute top-1/2 -translate-y-1/2 font-mono text-[10px] leading-none whitespace-nowrap text-muted-foreground"
-              style={
-                labelRight ? { left: `calc(${pct(x1)} + 4px)` } : { right: `calc(${pct(WHITES - x0)} + 4px)` }
-              }
-            >
-              {keys}
+        <span className="flex items-center gap-2">
+          <span className={cn(GUTTER, "font-mono text-[11px] text-muted-foreground sel-muted")}>{zone.number}</span>
+          {unresolved ? (
+            // The address is all the zone knows: no name, since none is certain.
+            <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground sel-muted">
+              {zoneAddress(zone)}
+            </span>
+          ) : (
+            <span className="min-w-0 flex-1 truncate text-[13px] leading-4">
+              {probable && <span className="text-muted-foreground sel-muted">≈ </span>}
+              {zone.tone}
+              {link?.archived && <span className="text-muted-foreground sel-muted"> · archived</span>}
             </span>
           )}
+          <span className="max-w-[55%] shrink-0 truncate font-mono text-[11px] text-muted-foreground sel-muted">
+            {meta}
+          </span>
+          {needs && (
+            <TriangleAlert
+              className="size-3 shrink-0 text-warn sel-warn"
+              role="img"
+              aria-label={`Needs ${zone.bank}`}
+            />
+          )}
+        </span>
+        <span className="flex items-center gap-2" role="img" aria-label={`Keys ${keys}`}>
+          <span className={GUTTER} />
+          <span className="min-w-0 flex-1">
+            <KeyStrip low={low} high={high} state={zone.state} />
+          </span>
+          <span
+            className={cn(
+              RANGE,
+              "text-right font-mono text-[10px] leading-none whitespace-nowrap text-muted-foreground sel-muted",
+            )}
+          >
+            {keys}
+          </span>
         </span>
       </button>
     </li>

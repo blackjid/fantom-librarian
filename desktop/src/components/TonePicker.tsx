@@ -11,7 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { AssetList } from "@/components/AssetList";
-import { toneLine, UsedIn } from "@/components/TonePane";
+import { Cells, toneCells, tonePrefix, UsedIn } from "@/components/TonePane";
 import {
   Dialog,
   DialogContent,
@@ -54,6 +54,8 @@ export function TonePicker({
   const [preview, setPreview] = useState<Asset | null>(null);
   const [current, setCurrent] = useState<Asset | null>(null);
   const [currentReady, setCurrentReady] = useState(toneId === null);
+  /** The cursor is in the list pane: its selection reads as the cursor, not as standby. */
+  const [listFocus, setListFocus] = useState(true);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   /** The zone's own bank and category are starting points, each applied once. */
@@ -190,7 +192,14 @@ export function TonePicker({
         </DialogHeader>
 
         <div className="flex min-h-0 flex-1 border-t">
-          <div className="w-[27rem] shrink-0 border-r">
+          <div
+            data-focused={listFocus}
+            onFocus={() => setListFocus(true)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setListFocus(false);
+            }}
+            className="group/col w-[27rem] shrink-0 border-r"
+          >
             <AssetList
               assets={tones}
               loading={loading}
@@ -211,9 +220,8 @@ export function TonePicker({
               searchPlaceholder="Search tones…"
               label="Tones"
               currentId={current?.id}
-              ring
               banner={
-                <div className="mt-2 flex flex-col gap-1.5">
+                <div className="flex flex-col gap-1.5">
                   <Chips
                     label="Engine"
                     values={engines.map((e) => ({ value: e.value, label: e.value }))}
@@ -247,12 +255,10 @@ export function TonePicker({
                   )}
                   {categories.length > 0 && (
                     <div className="flex items-center gap-2">
-                      <span className="w-[3.25rem] shrink-0 text-[10px] tracking-wider text-muted-foreground uppercase">
-                        Category
-                      </span>
+                      <span className="w-12 shrink-0 text-[11px] font-medium text-muted-foreground">Category</span>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="outline" size="xs" className="min-w-0 max-w-full justify-between">
+                          <Button variant="outline" size="xs" className="min-w-0 max-w-full justify-between font-mono text-[11px]">
                             <span className="truncate">{category ? categoryName(category) : "All"}</span>
                             <ChevronDown data-icon="inline-end" />
                           </Button>
@@ -284,10 +290,10 @@ export function TonePicker({
                     <button
                       type="button"
                       onClick={() => setPreview(current)}
-                      className="mt-0.5 flex min-w-0 items-baseline gap-2 rounded-md border px-2 py-1 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex min-w-0 items-baseline gap-1.5 text-left text-xs outline-none hover:text-foreground"
                     >
-                      <span className="shrink-0 text-muted-foreground">Current</span>
-                      <span className="truncate font-medium">{current.fantom_name}</span>
+                      <span className="shrink-0 text-muted-foreground">Current ·</span>
+                      <span className="truncate">{current.fantom_name}</span>
                     </button>
                   )}
                 </div>
@@ -295,25 +301,28 @@ export function TonePicker({
             />
           </div>
 
-          <div className="scroll-region min-w-0 flex-1 p-4">
+          <div className="scroll-region min-w-0 flex-1 p-3">
             {error ? (
               <p className="text-sm text-destructive">{error}</p>
             ) : shown ? (
-              <div className="flex flex-col gap-5">
-                <div className="flex flex-col gap-1">
-                  <h3 className="text-base font-semibold" data-selectable>
-                    {shown.fantom_name}
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-2">
+                  <h3 className="flex items-baseline gap-2 text-[15px] leading-5 font-medium" data-selectable>
+                    <span className="shrink-0 font-mono text-[11px] font-normal text-muted-foreground">
+                      {tonePrefix(shown)}
+                    </span>
+                    <span className="truncate" title={shown.fantom_name}>{shown.fantom_name}</span>
                   </h3>
+                  <Cells cells={toneCells(shown, { engine: "—", bank: "—" })} columns={3} />
                   <p className="text-xs text-muted-foreground">
-                    {toneLine(shown)}
-                    {shown.id === current?.id && " · plays in this zone"}
+                    {shown.id === current?.id && "Plays in this zone · "}
+                    <Origin tone={shown} />
                   </p>
-                  <Origin tone={shown} />
                 </div>
                 <UsedIn toneId={shown.id} onOpenScene={onOpenScene} />
               </div>
             ) : (
-              <p className="text-sm text-muted-foreground">Move down the list to see which scenes play a tone.</p>
+              <p className="text-xs text-muted-foreground">Move down the list to see which scenes play a tone.</p>
             )}
           </div>
         </div>
@@ -346,15 +355,13 @@ function Chips({
   const group = useRef<HTMLDivElement>(null);
   const stop = values.some((v) => v.value === chosen) ? chosen : values[0]?.value;
   return (
-    <div className="flex items-baseline gap-2">
-      <span className="w-[3.25rem] shrink-0 text-[10px] tracking-wider text-muted-foreground uppercase">
-        {label}
-      </span>
+    <div className="flex items-start gap-2">
+      <span className="w-12 shrink-0 pt-[3px] text-[11px] font-medium text-muted-foreground">{label}</span>
       <div
         ref={group}
         role="group"
         aria-label={label}
-        className="flex min-w-0 flex-wrap gap-1"
+        className="flex min-w-0 flex-wrap border-t border-l"
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") {
             event.preventDefault();
@@ -385,10 +392,10 @@ function Chips({
               onChosen?.();
             }}
             className={cn(
-              "rounded-full border px-2 py-0.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "h-6 border-r border-b px-2 font-mono text-[11px] whitespace-nowrap outline-none focus-visible:outline-offset-[-2px]",
               v.value === chosen
-                ? "border-primary/50 bg-primary/15 text-foreground"
-                : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                ? "bg-foreground text-background"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             {v.label}
@@ -402,14 +409,14 @@ function Chips({
 /** Where a tone comes from: the instrument's own bank, or the pack and slot of a file. */
 function Origin({ tone }: { tone: Asset }) {
   if (tone.origin === "factory") {
-    return <p className="text-xs text-muted-foreground">Built into the instrument</p>;
+    return <>Built into the instrument</>;
   }
   const from = tone.sources[0];
   if (!from) return null;
   return (
-    <p className="text-xs text-muted-foreground">
+    <>
       From {from.source_name} · slot {from.slot + 1}
       {tone.sources.length > 1 && ` (+${tone.sources.length - 1} more)`}
-    </p>
+    </>
   );
 }
