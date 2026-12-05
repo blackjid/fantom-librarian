@@ -15,6 +15,7 @@ export function Resizer({
   max,
   label,
   className,
+  tabbable = true,
 }: {
   width: number;
   onWidth: (width: number) => void;
@@ -24,6 +25,8 @@ export function Resizer({
   max: number;
   label: string;
   className?: string;
+  /** Off, the strip is still draggable but stays out of the Tab order. */
+  tabbable?: boolean;
 }) {
   const drag = useRef<{ x: number; width: number } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -42,7 +45,7 @@ export function Resizer({
       aria-valuenow={Math.round(width)}
       aria-valuemin={min}
       aria-valuemax={max}
-      tabIndex={0}
+      tabIndex={tabbable ? 0 : -1}
       onPointerEnter={() => {
         setHovered(true);
         setSettled(false);

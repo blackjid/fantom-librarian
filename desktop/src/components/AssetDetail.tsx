@@ -169,6 +169,7 @@ function Header({
   const [draft, setDraft] = useState(asset.fantom_name);
   const [nameError, setNameError] = useState<string | null>(null);
   const [addingSong, setAddingSong] = useState(false);
+  const addSongRef = useRef<HTMLButtonElement>(null);
 
   // A different asset in the same pane must not inherit the last one's half-typed name.
   useEffect(() => {
@@ -300,7 +301,12 @@ function Header({
                 {song.artist ? `${song.title} (${song.artist})` : song.title}
               </button>
             ))}
-            <Button size="xs" variant="outline" onClick={() => setAddingSong((open) => !open)}>
+            <Button
+              ref={addSongRef}
+              size="xs"
+              variant="outline"
+              onClick={() => setAddingSong((open) => !open)}
+            >
               <Plus data-icon="inline-start" />
               Add to song…
             </Button>
@@ -309,7 +315,10 @@ function Header({
             <AddToSong
               asset={asset}
               songs={allSongs}
-              onClose={() => setAddingSong(false)}
+              onClose={() => {
+                setAddingSong(false);
+                addSongRef.current?.focus();
+              }}
               onAdded={onSongsChanged}
               onError={onError}
             />
@@ -543,6 +552,15 @@ function Tags({
 }) {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
+  const addRef = useRef<HTMLButtonElement>(null);
+  /** Set when the field was left by key, so focus goes back to the button that opened it. */
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!adding && refocus.current) {
+      refocus.current = false;
+      addRef.current?.focus();
+    }
+  }, [adding]);
 
   async function add() {
     const value = draft.trim();
@@ -591,14 +609,20 @@ function Tags({
             onChange={(e) => setDraft(e.target.value)}
             onBlur={add}
             onKeyDown={(e) => {
-              if (e.key === "Enter") void add();
-              if (e.key === "Escape") setAdding(false);
+              if (e.key === "Enter") {
+                refocus.current = true;
+                void add();
+              }
+              if (e.key === "Escape") {
+                refocus.current = true;
+                setAdding(false);
+              }
             }}
             className="h-6 w-32 text-xs"
             placeholder="new tag"
           />
         ) : (
-          <Button size="xs" variant="outline" onClick={() => setAdding(true)}>
+          <Button ref={addRef} size="xs" variant="outline" onClick={() => setAdding(true)}>
             <Plus data-icon="inline-start" />
             Add
           </Button>
@@ -796,6 +820,8 @@ function ToneCell({
     <button
       type="button"
       onClick={() => onOpenTone(link.tone_id!, zone.number)}
+      tabIndex={-1}
+      data-zone-link
       title={probable ? "Matched by name; it may not be the tone this zone plays" : "Open in the tone explorer"}
       className="inline-flex max-w-40 items-center gap-1 underline-offset-2 hover:underline"
     >
@@ -836,17 +862,38 @@ function Zones({
   const zones = collapse ? allZones.filter((zone) => zone.state !== "unused") : allZones;
   const [links, setLinks] = useState<Record<number, ZoneLink>>({});
   const focusRef = useRef<HTMLTableRowElement>(null);
+  const [linksReady, setLinksReady] = useState(false);
+  // Roving tabindex: one row is a Tab stop, the arrows move among them, Enter opens its tone.
+  const [activeRow, setActiveRow] = useState<number | null>(null);
+  const body = useRef<HTMLTableSectionElement>(null);
   useEffect(() => {
     focusRef.current?.scrollIntoView({ block: "center" });
   }, [focusZone, sceneId]);
+  // Coming back to a zone: focus lands on its link once the links are there to focus.
+  const focused = useRef(false);
+  useEffect(() => {
+    focused.current = false;
+  }, [focusZone, sceneId]);
+  useEffect(() => {
+    if (!focusZone || !linksReady || focused.current || !focusRef.current) return;
+    focused.current = true;
+    setActiveRow(focusZone);
+    const link = focusRef.current.querySelector<HTMLElement>("[data-zone-link]");
+    (link ?? focusRef.current).focus({ preventScroll: true });
+  }, [focusZone, linksReady, sceneId, links]);
   const needs = blocking(load);
 
   useEffect(() => {
     let live = true;
     setLinks({});
+    setLinksReady(false);
     api
       .zoneLinksForScene(sceneId)
-      .then((found) => live && setLinks(Object.fromEntries(found.map((l) => [l.zone, l]))))
+      .then((found) => {
+        if (!live) return;
+        setLinks(Object.fromEntries(found.map((l) => [l.zone, l])));
+        setLinksReady(true);
+      })
       .catch(() => {});
     return () => {
       live = false;
@@ -924,7 +971,7 @@ function Zones({
       )}
 
       {/* Fourteen columns outrun a narrow pane; the permanent gutter says the rest are there. */}
-      <div className="scroll-region-x @container overflow-x-auto rounded-md border" data-selectable>
+      <div className="scroll-region-x @container overflow-x-auto rounded-md border" data-selectable tabIndex={-1}>
       <table className="w-full text-xs">
         <thead className="bg-muted/50 text-muted-foreground">
           <tr>
@@ -944,15 +991,42 @@ function Zones({
             )}
           </tr>
         </thead>
-        <tbody className="font-mono">
+        <tbody
+          ref={body}
+          className="font-mono"
+          onKeyDown={(event) => {
+            const rows = [...(body.current?.querySelectorAll<HTMLElement>("[data-zone-row]") ?? [])];
+            const at = rows.findIndex((row) => row.contains(document.activeElement));
+            if (at < 0) return;
+            const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+            if (move !== undefined) {
+              event.preventDefault();
+              const next = rows[Math.min(Math.max(at + move, 0), rows.length - 1)]!;
+              setActiveRow(Number(next.dataset.zoneRow));
+              next.focus();
+            } else if (event.key === "Enter") {
+              const link = links[Number(rows[at]!.dataset.zoneRow)];
+              if (link?.tone_id != null && link.confidence !== "unresolved") {
+                event.preventDefault();
+                onOpenTone(link.tone_id, link.zone);
+              }
+            } else if (event.key === "ArrowLeft" || event.key === "Escape") {
+              event.preventDefault();
+              document.querySelector<HTMLElement>("[data-main-list]")?.focus();
+            }
+          }}
+        >
           {zones.map((zone) => (
             <Fragment key={zone.number}>
             <tr
               ref={focusZone === zone.number ? focusRef : undefined}
+              data-zone-row={zone.number}
+              tabIndex={(activeRow ?? zones[0]?.number) === zone.number ? 0 : -1}
+              onFocus={() => setActiveRow(zone.number)}
               className={cn(
                 // An unused zone still holds real values, so it stays legible: `muted-foreground`
                 // against `foreground` is hierarchy enough without a second opacity layer.
-                "border-t",
+                "border-t outline-none focus-visible:bg-accent/60",
                 zone.state === "unused" ? "text-muted-foreground" : "text-foreground",
                 focusZone === zone.number && "zone-flash",
               )}
