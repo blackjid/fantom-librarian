@@ -43,13 +43,33 @@ export const LOAD_MARK: Record<LoadState, { mark: string; label: string; classNa
 };
 
 /** The first two tones a scene's zones play, as the zones name them. */
-function zoneSummary(asset: Asset): string {
+export function zoneSummary(asset: Asset): string {
   if (asset.detail.kind !== "scene") return "";
   return asset.detail.zones
     .filter((zone) => zone.state !== "unused" && zone.tone !== "—")
     .slice(0, 2)
     .map((zone) => zone.tone)
     .join(" / ");
+}
+
+/**
+ * What tells one tone from another of the same name: a built-in sound by its bank, one from a file
+ * by the pack it came in and where it sat there.
+ */
+function toneSummary(asset: Asset): string {
+  if (asset.detail.kind !== "tone") return "";
+  if (asset.origin === "factory") {
+    return [asset.detail.engine, asset.detail.bank, asset.detail.category].filter(Boolean).join(" · ");
+  }
+  const source = asset.sources[0];
+  return [
+    source?.source_name,
+    asset.detail.engine,
+    asset.detail.category,
+    source && `slot ${source.slot + 1}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /**
@@ -74,6 +94,7 @@ export function AssetList({
   songs,
   subtitle,
   searchRef,
+  focusAsk,
   loadInfo,
   useCounts,
   onBack,
@@ -104,6 +125,8 @@ export function AssetList({
   subtitle?: string;
   /** Lets the Find menu item put the caret in the search box. */
   searchRef?: React.RefObject<HTMLInputElement | null>;
+  /** A change in either count asks for focus: the list after a hop, the search after a view switch. */
+  focusAsk?: { list: number; search: number };
   /** Rows show their mark and the expansion they wait on from here. */
   loadInfo: Record<number, LoadInfo>;
   /** Tone rows show how many scenes play them from here. */
@@ -119,6 +142,26 @@ export function AssetList({
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const filtered = Boolean(search) || activeTags.length > 0 || narrowed;
+  /** Set while the arrows walk the list, so the row stays at the edge instead of jumping to the middle. */
+  const stepping = useRef(false);
+
+  const wantList = useRef(false);
+  useEffect(() => {
+    if (focusAsk?.list) wantList.current = true;
+  }, [focusAsk?.list]);
+  // Rows may arrive after the ask does, so every render gets to honour it.
+  useEffect(() => {
+    if (wantList.current && listRef.current) {
+      listRef.current.focus();
+      wantList.current = false;
+    }
+  });
+  useEffect(() => {
+    if (focusAsk?.search) {
+      searchRef?.current?.focus();
+      searchRef?.current?.select();
+    }
+  }, [focusAsk?.search]);
 
   // A whole backup is a couple of thousand sounds. Only the visible slice is in the DOM, which is
   // what keeps this list scrolling at the same speed however big the library gets.
@@ -134,7 +177,8 @@ export function AssetList({
   useEffect(() => {
     if (selectedId === null) return;
     const index = assets.findIndex((asset) => asset.id === selectedId);
-    if (index >= 0) virtual.scrollToIndex(index, { align: "auto" });
+    if (index >= 0) virtual.scrollToIndex(index, { align: stepping.current ? "auto" : "center" });
+    stepping.current = false;
     // Rows may arrive after the selection does (cross-navigation), so they count as a trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, assets, loading]);
@@ -160,6 +204,7 @@ export function AssetList({
     }
 
     event.preventDefault();
+    stepping.current = true;
     const target = assets[Math.min(Math.max(next, 0), assets.length - 1)];
     if (target) onSelect(target);
   }
@@ -285,7 +330,7 @@ export function AssetList({
               </EmptyTitle>
               <EmptyDescription>
                 {filtered
-                  ? "Nothing in this scope matches."
+                  ? "Nothing matches."
                   : "Import a pack or a backup to fill your library."}
               </EmptyDescription>
             </EmptyHeader>
@@ -380,10 +425,14 @@ function Row({
     matched ||
     (asset.detail.kind === "scene"
       ? zoneSummary(asset)
-      : [asset.detail.engine, asset.detail.bank, asset.detail.category]
-          .filter(Boolean)
-          .join(" · "));
-  const needs = load.state !== "plays" ? blockingLabel(load) : "";
+      : toneSummary(asset));
+  // A tone says which expansion it lives in even when that plays; a scene only when it blocks.
+  const needs =
+    load.state !== "plays"
+      ? blockingLabel(load)
+      : asset.detail.kind === "tone"
+        ? (load.codes[0]?.code ?? "")
+        : "";
   const mark = LOAD_MARK[load.state];
 
   return (
