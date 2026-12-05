@@ -4,11 +4,13 @@
 //! library crate; this module only holds the one open workspace, turns library errors into
 //! strings the front end can show, and settles what the app remembers between launches.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use fantom_core::requirements::Holding;
 use fantom_library::catalog::{self, KindCounts, Stats};
+use fantom_library::links;
 use fantom_library::model::*;
 use fantom_library::workspace::Upgrade;
 use fantom_library::{workspace, Workspace};
@@ -253,6 +255,36 @@ fn list_facets(state: tauri::State<'_, AppState>, query: Query) -> CmdResult<Fac
     with(&state, |ws| catalog::facets(ws, &query))
 }
 
+/// Which library tone each played zone of a scene points at, and how sure that is.
+#[tauri::command]
+fn zone_links_for_scene(
+    state: tauri::State<'_, AppState>,
+    scene_id: i64,
+) -> CmdResult<Vec<links::ZoneLink>> {
+    with(&state, |ws| links::zones_of(ws, scene_id))
+}
+
+/// The zones, across scenes, that play a tone.
+#[tauri::command]
+fn scenes_using(
+    state: tauri::State<'_, AppState>,
+    tone_id: i64,
+) -> CmdResult<Vec<links::ZoneLink>> {
+    with(&state, |ws| links::scenes_using(ws, tone_id))
+}
+
+/// How many scenes play each tone that any scene plays.
+#[tauri::command]
+fn tone_use_counts(state: tauri::State<'_, AppState>) -> CmdResult<HashMap<i64, usize>> {
+    with(&state, links::use_counts)
+}
+
+/// Whether each scene plays, waits on an owned expansion, or needs one not owned.
+#[tauri::command]
+fn scene_load_states(state: tauri::State<'_, AppState>) -> CmdResult<HashMap<i64, LoadState>> {
+    with(&state, catalog::scene_load_states)
+}
+
 #[tauri::command]
 fn get_asset(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<Asset> {
     with(&state, |ws| catalog::asset(ws, id))
@@ -459,6 +491,10 @@ pub fn run() {
             list_assets,
             count_assets,
             list_facets,
+            zone_links_for_scene,
+            scenes_using,
+            tone_use_counts,
+            scene_load_states,
             get_asset,
             list_sources,
             list_files,
