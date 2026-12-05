@@ -9,7 +9,8 @@ node = "26.13.0"
 pnpm = "12.18.0"
 rust = { version = "1.99.1", components = "rustfmt,clippy" }
 
-# `mise run <task>`, or `mise tasks` to list them. `check` runs what CI runs.
+# `mise run <task>`, or `mise tasks` to list them. `check` runs CI's checks, plus the private
+# corpus when present.
 [tasks.install]
 description = "Install the desktop app's JS dependencies"
 dir = "desktop"
@@ -31,7 +32,7 @@ depends = ["build:rust", "build:web"]
 
 [tasks."build:rust"]
 description = "Build the Rust workspace"
-run = "cargo build --workspace"
+run = "cargo build --workspace --locked"
 
 [tasks."build:web"]
 description = "Typecheck and bundle the desktop front end"
@@ -47,7 +48,7 @@ run = "pnpm app:build"
 
 [tasks.test]
 description = "Run the Rust tests"
-run = "cargo test --workspace"
+run = "cargo test --workspace --locked"
 
 [tasks.fmt]
 description = "Format the Rust code"
