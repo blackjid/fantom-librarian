@@ -7,6 +7,7 @@ import {
   message,
   onMenu,
   type Asset,
+  type AssetRow,
   type ImportReport,
   type Song,
   type Source,
@@ -15,7 +16,7 @@ import {
 } from "@/lib/api";
 import { Welcome } from "@/components/Welcome";
 import { AssetList } from "@/components/AssetList";
-import { firstUsedZone, ZoneColumn } from "@/components/ZoneColumn";
+import { firstUsedZone, SETTLE, ZoneColumn } from "@/components/ZoneColumn";
 import { matchZone } from "@/lib/needs";
 import { TonePane } from "@/components/TonePane";
 import { TonePicker } from "@/components/TonePicker";
@@ -61,13 +62,22 @@ export default function App() {
   /** A scene opened by a jump stays selected even when the search hides it, until the search changes. */
   const [pinned, setPinned] = useState<number | null>(null);
   const trail = useRef<Spot[]>([]);
-  const [scenes, setScenes] = useState<Asset[]>([]);
+  const [scenes, setScenes] = useState<AssetRow[]>([]);
   /** The scenes of the chosen import, when one is chosen; otherwise the library's own count. */
   const [sourceScenes, setSourceScenes] = useState(0);
   const [loading, setLoading] = useState(false);
   /** The query the rows on screen answer, so a selection is only judged against fresh rows. */
   const [loadedFor, setLoadedFor] = useState("");
+  /** The selected scene in full, which is what the zones and the tone pane read. */
   const [scene, setScene] = useState<Asset | null>(null);
+  /**
+   * A scene chosen from the list whose full record has not arrived. The list marks it at once; the
+   * zones go on showing the last scene until it lands, so holding a key down walks the list
+   * without asking for every scene it passes.
+   */
+  const [pending, setPending] = useState<{ row: AssetRow; zone: number | null } | null>(null);
+  const selectedRow: AssetRow | null = pending?.row ?? scene;
+  const selectedId = selectedRow?.id ?? null;
   const [zone, setZone] = useState<number | null>(null);
   const [links, setLinks] = useState<Record<number, ZoneLink>>({});
   const [column, setColumn] = useState<Column>("scenes");
@@ -90,10 +100,51 @@ export default function App() {
   const zoneDetail =
     (scene?.detail.kind === "scene" && scene.detail.zones.find((z) => z.number === zone)) || null;
 
-  const choose = useCallback((asset: Asset | null, at?: number) => {
-    setScene(asset);
-    setZone(at ?? (asset ? firstUsedZone(asset) : null));
+  /** Select a scene from a list row; its full record follows once the selection rests. */
+  const choose = useCallback((row: AssetRow | null, at?: number) => {
+    if (!row) {
+      setPending(null);
+      setScene(null);
+      setZone(null);
+      return;
+    }
+    setPending({ row, zone: at ?? firstUsedZone(row) });
   }, []);
+
+  /** Select a scene already held in full, as a jump does. */
+  const show = useCallback((asset: Asset, at?: number) => {
+    setPending(null);
+    setScene(asset);
+    setZone(at ?? firstUsedZone(asset));
+  }, []);
+
+  useEffect(() => {
+    if (!pending) return;
+    let live = true;
+    // Nothing on screen yet, or the very scene already shown, needs no wait.
+    const timer = setTimeout(
+      () => {
+        api
+          .getAsset(pending.row.id)
+          .then((full) => {
+            if (!live) return;
+            setScene(full);
+            setZone(pending.zone);
+            setPending(null);
+          })
+          .catch((e) => {
+            if (!live) return;
+            setPending(null);
+            setError(message(e));
+          });
+      },
+      scene && scene.id !== pending.row.id ? SETTLE : 0,
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [pending]);
 
   const reset = useCallback(() => {
     setSearch("");
@@ -206,13 +257,9 @@ export default function App() {
     const mine = ++latest.current;
     setLoading(true);
     try {
-      const [list, counts] = await Promise.all([
-        api.listAssets({ kind: "scene", search, source_id: sourceId }),
-        api.countAssets({ source_id: sourceId }),
-      ]);
+      const list = await api.listAssets({ kind: "scene", search, source_id: sourceId });
       if (mine !== latest.current) return;
       setScenes(list);
-      setSourceScenes(counts.scenes);
       setLoadedFor(queryKey);
       setError(null);
     } catch (e) {
@@ -222,9 +269,24 @@ export default function App() {
     }
   }, [workspace?.path, search, sourceId, queryKey]);
 
-  // Typing should not fire a query per keystroke over a library of thousands.
+  // How many scenes the chosen import holds changes with the import, not with what is typed.
   useEffect(() => {
-    const timer = setTimeout(() => void reloadScenes(), search ? 180 : 0);
+    if (!workspace) return;
+    let live = true;
+    api
+      .countAssets({ source_id: sourceId })
+      .then((counts) => live && setSourceScenes(counts.scenes))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [workspace?.path, sourceId, sources]);
+
+  // Typing should not fire a query per keystroke over a library of thousands. One character
+  // matches nearly everything, so it waits longest: the next key is almost always on its way.
+  useEffect(() => {
+    const wait = search.trim().length === 1 ? 300 : search ? 180 : 0;
+    const timer = setTimeout(() => void reloadScenes(), wait);
     return () => clearTimeout(timer);
   }, [reloadScenes, search]);
 
@@ -233,12 +295,12 @@ export default function App() {
   useEffect(() => {
     if (loading || loadedFor !== queryKey) return;
     // Nothing selected (an empty result just ended) also takes the first scene.
-    if (scenes[0] && (!scene || (scene.id !== pinned && !scenes.some((a) => a.id === scene.id)))) {
+    if (scenes[0] && (selectedId === null || (selectedId !== pinned && !scenes.some((a) => a.id === selectedId)))) {
       choose(scenes[0], matchZone(scenes[0], search, songs));
-    } else if (scene && scene.id !== pinned && !scenes.some((a) => a.id === scene.id)) {
+    } else if (selectedId !== null && selectedId !== pinned && !scenes.some((a) => a.id === selectedId)) {
       choose(null);
     }
-  }, [scenes, loading, loadedFor, queryKey, scene?.id, pinned, choose, search, songs]);
+  }, [scenes, loading, loadedFor, queryKey, selectedId, pinned, choose, search, songs]);
 
   // The zones' tone links, for the rows and for the tone pane.
   useEffect(() => {
@@ -313,7 +375,7 @@ export default function App() {
   const jump = async (sceneId: number, at: number | null) => {
     const asset = await api.getAsset(sceneId);
     setPinned(sceneId);
-    choose(asset, at ?? undefined);
+    show(asset, at ?? undefined);
     setPicking(false);
     go("zones");
   };
@@ -321,7 +383,7 @@ export default function App() {
   /** From a tone's Used in list: remember where this came from. */
   const openScene = async (sceneId: number, at: number) => {
     try {
-      const from = scene && { sceneId: scene.id, zone, search, sourceId };
+      const from = selectedId !== null && { sceneId: selectedId, zone, search, sourceId };
       await jump(sceneId, at);
       if (from) trail.current.push(from);
     } catch (e) {
@@ -367,7 +429,9 @@ export default function App() {
   const source = sources.find((s) => s.id === sourceId);
   // A jump to a scene the search hides still shows it, so the list agrees with the zones.
   const shown =
-    scene && scene.id === pinned && !scenes.some((a) => a.id === scene.id) ? [scene, ...scenes] : scenes;
+    selectedRow && selectedRow.id === pinned && !scenes.some((a) => a.id === selectedRow.id)
+      ? [selectedRow, ...scenes]
+      : scenes;
   const total = sourceId === null ? workspace.stats.scenes : sourceScenes;
   /** A column the user clicked in empty space of takes focus itself, so keys keep working. */
   const claim = (to: Column) => (event: React.FocusEvent) => {
@@ -469,11 +533,11 @@ export default function App() {
             assets={shown}
             songs={songs}
             loading={loading}
-            selectedId={scene?.id ?? null}
+            selectedId={selectedId}
             onSelect={(asset) => choose(asset, matchZone(asset, search, songs))}
             onEnter={() => {
-              if (!scene) return;
-              if (zone === null) setZone(firstUsedZone(scene));
+              if (!scene && !pending) return;
+              if (zone === null && scene && !pending) setZone(firstUsedZone(scene));
               go("zones");
             }}
             search={search}

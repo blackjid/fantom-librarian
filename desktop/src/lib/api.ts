@@ -167,6 +167,43 @@ export interface Asset {
   sources: AssetSource[];
 }
 
+/**
+ * What a list row reads of a scene: the zones that were ever set up, by name only, and what the
+ * scene needs installed. A full {@link Asset} (from `getAsset`) satisfies this too.
+ */
+export interface SceneRowDetail {
+  kind: "scene";
+  color?: number | null;
+  zones: Pick<ZoneDetail, "number" | "state" | "tone">[];
+  external_refs: string[];
+  requirements: { wave_expansions: WaveExpansion[] };
+}
+
+/** What a list row reads of a tone. A full {@link ToneDetail} satisfies this too. */
+export interface ToneRowDetail {
+  kind: "tone";
+  engine: string;
+  bank: string | null;
+  address: { msb: number; lsb: number; pc: number } | null;
+  category: string | null;
+}
+
+/**
+ * A row in a list. `listAssets` sends this rather than the full {@link Asset}: a scene's zone
+ * parameters and requirements run to kilobytes, and a library lists thousands of rows. Open the
+ * asset with `getAsset` for the rest.
+ */
+export interface AssetRow extends Omit<Asset, "detail" | "created_at"> {
+  detail: SceneRowDetail | ToneRowDetail;
+}
+
+/** The scenes that play a tone, named, and the zones that do. */
+export interface UsedIn {
+  /** How many scenes play it; `scenes` lists the first few. */
+  total: number;
+  scenes: { id: number; name: string; zones: number[] }[];
+}
+
 export interface Source {
   id: number;
   name: string;
@@ -379,30 +416,96 @@ export interface ExpansionEntry {
   catalogued: boolean;
 }
 
+/** The wire leaves empty fields off a row; give them back so a row reads like any other asset. */
+function filled(rows: Partial<AssetRow>[]): AssetRow[] {
+  return rows.map((row) => ({
+    ...row,
+    imported_name: row.imported_name || row.fantom_name,
+    note: row.note ?? "",
+    memo: row.memo ?? "",
+    tags: row.tags ?? [],
+    sources: row.sources ?? [],
+  })) as AssetRow[];
+}
+
+/**
+ * Answers that only change when the library does. A tone's engine, bank, category and
+ * requirements are fixed once imported, and a facet count moves only when assets are added or
+ * archived, so each is asked once and kept until something here says the library changed.
+ */
+const facetCache = new Map<string, Promise<Facets>>();
+const toneCache = new Map<number, Promise<Asset>>();
+const toneKept = new Map<number, Asset>();
+
+/** Forget what the library said before it changed: an import, an archive, another library. */
+export function forgetLibrary() {
+  facetCache.clear();
+  toneCache.clear();
+  toneKept.clear();
+  for (const forget of forgetters) forget();
+}
+
+const forgetters = new Set<() => void>();
+
+/** Run `forget` whenever the library changes, for a cache kept elsewhere. */
+export function onForgetLibrary(forget: () => void) {
+  forgetters.add(forget);
+}
+
 export const api = {
-  openWorkspace: (path: string, create: boolean) =>
-    invoke<WorkspaceInfo>("open_workspace", { path, create }),
+  openWorkspace: (path: string, create: boolean) => {
+    forgetLibrary();
+    return invoke<WorkspaceInfo>("open_workspace", { path, create });
+  },
   resumeWorkspace: () => invoke<WorkspaceInfo | null>("resume_workspace"),
   workspaceInfo: () => invoke<WorkspaceInfo>("workspace_info"),
-  closeWorkspace: () => invoke<void>("close_workspace"),
+  closeWorkspace: () => {
+    forgetLibrary();
+    return invoke<void>("close_workspace");
+  },
   isWorkspace: (path: string) => invoke<boolean>("is_workspace", { path }),
   defaultWorkspacePath: () => invoke<string | null>("default_workspace_path"),
   appInstallation: () => invoke<Installation>("app_installation"),
 
   importFiles: (paths: string[], info: SourceInfo) =>
-    invoke<ImportReport>("import_files", { paths, info }),
+    invoke<ImportReport>("import_files", { paths, info }).finally(forgetLibrary),
 
-  listAssets: (query: Query) => invoke<Asset[]>("list_assets", { query }),
+  listAssets: (query: Query) =>
+    invoke<Partial<AssetRow>[]>("list_assets", { query }).then(filled),
   countAssets: (query: Query) => invoke<KindCounts>("count_assets", { query }),
-  listFacets: (query: Query) => invoke<Facets>("list_facets", { query }),
+  /** Remembered until the library changes, so reopening the picker asks nothing. */
+  listFacets: (query: Query) => {
+    const key = JSON.stringify(query);
+    let found = facetCache.get(key);
+    if (!found) {
+      found = invoke<Facets>("list_facets", { query });
+      facetCache.set(key, found);
+      found.catch(() => facetCache.delete(key));
+    }
+    return found;
+  },
   zoneLinksForScene: (sceneId: number) =>
     invoke<ZoneLink[]>("zone_links_for_scene", { sceneId }),
   scenesUsing: (toneId: number) => invoke<ZoneLink[]>("scenes_using", { toneId }),
+  /** The scenes that play a tone, named, in one call. */
+  usedIn: (toneId: number, limit: number) => invoke<UsedIn>("used_in", { toneId, limit }),
   /** Tone id to how many scenes play it; a tone no scene plays is absent. */
   toneUseCounts: () => invoke<Record<number, number>>("tone_use_counts"),
   /** Scenes and tones that name an expansion; any other asset is absent, and plays. */
   loadStates: () => invoke<Record<number, LoadInfo>>("load_states"),
   getAsset: (id: number) => invoke<Asset>("get_asset", { id }),
+  /** A tone never changes once imported, so one asked for twice is fetched once. */
+  getTone: (id: number) => {
+    let found = toneCache.get(id);
+    if (!found) {
+      found = invoke<Asset>("get_asset", { id });
+      toneCache.set(id, found);
+      found.then((tone) => toneKept.set(id, tone)).catch(() => toneCache.delete(id));
+    }
+    return found;
+  },
+  /** The tone `getTone` already fetched, to show at once, or undefined. */
+  peekTone: (id: number) => toneKept.get(id),
   listSources: (includeArchived = false) =>
     invoke<Source[]>("list_sources", { includeArchived }),
   listFiles: (sourceId: number) => invoke<LibraryFile[]>("list_files", { sourceId }),
@@ -415,9 +518,9 @@ export const api = {
   renameAsset: (id: number, name: string) => invoke<void>("rename_asset", { id, name }),
   setAssetNote: (id: number, note: string) => invoke<void>("set_asset_note", { id, note }),
   archiveAsset: (id: number, archived: boolean) =>
-    invoke<void>("archive_asset", { id, archived }),
+    invoke<void>("archive_asset", { id, archived }).finally(forgetLibrary),
   archiveSource: (id: number, archived: boolean) =>
-    invoke<void>("archive_source", { id, archived }),
+    invoke<void>("archive_source", { id, archived }).finally(forgetLibrary),
   addTag: (assetId: number, tag: string) => invoke<void>("add_tag", { assetId, tag }),
   removeTag: (assetId: number, tag: string) => invoke<void>("remove_tag", { assetId, tag }),
   /** The reason a name would be rejected, or null when the FANTOM would take it. */

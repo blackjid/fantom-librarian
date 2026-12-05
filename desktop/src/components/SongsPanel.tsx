@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Music4, Plus, Search, Trash2, Unlink } from "lucide-react";
-import { api, message, type Asset, type LoadInfo, type Song } from "@/lib/api";
+import { api, message, type AssetRow, type LoadInfo, type Song } from "@/lib/api";
 import { LOAD_MARK, zoneSummary } from "@/components/AssetList";
 import { Picker } from "@/components/Picker";
 import { infoOf, worstLoad } from "@/lib/needs";
@@ -487,9 +487,9 @@ function SongDetail({
 }
 
 /** Link a scene or tone: type to search the library, pick with the arrows and Enter or a click. */
-function ScenePicker({ linked, onPick }: { linked: number[]; onPick: (asset: Asset) => void }) {
+function ScenePicker({ linked, onPick }: { linked: number[]; onPick: (asset: AssetRow) => void }) {
   const [query, setQuery] = useState("");
-  const [found, setFound] = useState<Asset[]>([]);
+  const [found, setFound] = useState<AssetRow[]>([]);
   const { loadInfo } = useContext(LoadContext);
 
   useEffect(() => {
@@ -540,7 +540,7 @@ function ScenePicker({ linked, onPick }: { linked: number[]; onPick: (asset: Ass
 }
 
 /** What a picker row says under the name: a scene's first tones, or where a tone lives. */
-function assetSummary(asset: Asset): string {
+function assetSummary(asset: AssetRow): string {
   if (asset.detail.kind === "scene") return zoneSummary(asset);
   return [asset.detail.engine, asset.detail.bank].filter(Boolean).join(" ");
 }

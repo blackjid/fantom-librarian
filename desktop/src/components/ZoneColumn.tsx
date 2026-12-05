@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Asset, type SceneDetail, type ZoneDetail, type ZoneLink, type ZoneState } from "@/lib/api";
+import { api, onForgetLibrary, type Asset, type AssetRow, type SceneDetail, type SceneRowDetail, type ZoneDetail, type ZoneLink, type ZoneState } from "@/lib/api";
 import { TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ColHeader } from "@/components/ColHeader";
@@ -28,13 +28,13 @@ export const ZONE_STATE: Record<ZoneState, { label: string; hint: string; classN
 };
 
 /** The zone a scene opens on: the first one that was ever set up. */
-export function firstUsedZone(scene: Asset): number | null {
+export function firstUsedZone(scene: AssetRow): number | null {
   if (scene.detail.kind !== "scene") return null;
   return scene.detail.zones.find((zone) => zone.state !== "unused")?.number ?? null;
 }
 
 /** The expansions a scene points at and does not carry, as the codes banks are named by. */
-export function neededCodes(detail: SceneDetail): string[] {
+export function neededCodes(detail: Pick<SceneRowDetail, "external_refs" | "requirements">): string[] {
   // A reference reads `SN-AP EXSN01 PC 001 "Recording Grand"`: engine, bank, then the address.
   const banks = detail.external_refs.map((ref) => ref.split(" ")[1] ?? ref);
   const waves = detail.requirements.wave_expansions.map((e) => e.product ?? `group id ${e.id}`);
@@ -53,6 +53,10 @@ export function zoneNeedCodes(bank: string, sceneNeeds: string[], waves: string[
 
 /** A tone's wave codes never change while the library is open, so each is fetched once. */
 const waveCache = new Map<number, string[]>();
+onForgetLibrary(() => waveCache.clear());
+
+/** How long a selection rests before what hangs off it is fetched, so holding a key asks nothing. */
+export const SETTLE = 100;
 
 /** Per zone, the wave expansions its linked tone needs; fills in as the tones load. */
 function useWaveCodes(links: Record<number, ZoneLink>): Record<number, string[]> {
@@ -65,18 +69,21 @@ function useWaveCodes(links: Record<number, ZoneLink>): Record<number, string[]>
     const have = (): Record<number, string[]> =>
       Object.fromEntries(wanted.flatMap((l) => (waveCache.has(l.tone_id!) ? [[l.zone, waveCache.get(l.tone_id!)!]] : [])));
     setCodes(have());
-    for (const l of wanted) {
-      if (waveCache.has(l.tone_id!)) continue;
-      api
-        .getAsset(l.tone_id!)
-        .then((tone) => {
-          waveCache.set(l.tone_id!, toneWaveCodes(tone));
-          if (live) setCodes(have());
-        })
-        .catch(() => {});
-    }
+    const timer = setTimeout(() => {
+      for (const l of wanted) {
+        if (waveCache.has(l.tone_id!)) continue;
+        api
+          .getTone(l.tone_id!)
+          .then((tone) => {
+            waveCache.set(l.tone_id!, toneWaveCodes(tone));
+            if (live) setCodes(have());
+          })
+          .catch(() => {});
+      }
+    }, SETTLE);
     return () => {
       live = false;
+      clearTimeout(timer);
     };
   }, [links]);
   return codes;
