@@ -878,8 +878,9 @@ mod tests {
             ids.sort();
             ids
         };
-        assert_eq!(tones(model::UsedBy::Unused), [4]);
-        assert_eq!(tones(model::UsedBy::Used), [2, 3]);
+        // A probable link is a guess, so tone 3 is not used.
+        assert_eq!(tones(model::UsedBy::Unused), [3, 4]);
+        assert_eq!(tones(model::UsedBy::Used), [2]);
         assert_eq!(tones(model::UsedBy::Any), [2, 3, 4]);
 
         // A scene is found by a tone one of its zones plays.

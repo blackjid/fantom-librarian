@@ -413,6 +413,20 @@ pub enum LoadState {
     Missing,
 }
 
+/// An expansion an asset needs, and what the player holds of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NeededCode {
+    pub code: String,
+    pub holding: fantom_core::requirements::Holding,
+}
+
+/// Whether an asset plays as the inventory stands, and the expansions that decide it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoadInfo {
+    pub state: LoadState,
+    pub codes: Vec<NeededCode>,
+}
+
 /// One value a facet can take, and how many assets in scope take it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Facet {
