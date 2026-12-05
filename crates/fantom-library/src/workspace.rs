@@ -2,11 +2,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result};
+use crate::{links, Error, Result};
 
 /// Marker file at the workspace root. Its presence is what makes a folder a workspace.
 pub const MARKER: &str = "fantom-library.json";
@@ -40,6 +41,8 @@ pub struct Workspace {
     root: PathBuf,
     db: Connection,
     upgrade: Option<Upgrade>,
+    /// Zone links, kept until the catalog next changes. See [`crate::links`].
+    links: Mutex<Option<(u64, Arc<links::Index>)>>,
 }
 
 impl Workspace {
@@ -118,6 +121,7 @@ impl Workspace {
             root: root.to_path_buf(),
             db,
             upgrade,
+            links: Mutex::default(),
         })
     }
 
@@ -142,6 +146,10 @@ impl Workspace {
     /// The catalog connection. Crate-internal so callers go through the typed API.
     pub(crate) fn db(&self) -> &Connection {
         &self.db
+    }
+
+    pub(crate) fn link_cache(&self) -> &Mutex<Option<(u64, Arc<links::Index>)>> {
+        &self.links
     }
 
     pub(crate) fn db_mut(&mut self) -> &mut Connection {

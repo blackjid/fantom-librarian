@@ -319,7 +319,7 @@ export function AssetList({
                   offset={item.start}
                   asset={asset}
                   selected={asset.id === selectedId}
-                  load={loadStates?.[asset.id]}
+                  load={loadStates ? (loadStates[asset.id] ?? "plays") : undefined}
                   uses={useCounts ? (useCounts[asset.id] ?? 0) : undefined}
                   expansions={expansions}
                   matched={matchNote(asset, search, songs)}

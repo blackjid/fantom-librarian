@@ -279,6 +279,18 @@ export interface ZoneLink {
 /** Whether a scene sounds as the expansion inventory stands: loaded, owned-not-loaded, unowned. */
 export type LoadState = "plays" | "loadable" | "missing";
 
+/** An expansion an asset needs, and what the player holds of it. */
+export interface NeededCode {
+  code: string;
+  holding: Holding;
+}
+
+/** Whether an asset plays, and the expansions that decide it. */
+export interface LoadInfo {
+  state: LoadState;
+  codes: NeededCode[];
+}
+
 /** Where an asset came from: the instrument itself, or one of your files. */
 export type Origin = "factory" | "user";
 
@@ -382,7 +394,12 @@ export const api = {
   scenesUsing: (toneId: number) => invoke<ZoneLink[]>("scenes_using", { toneId }),
   /** Tone id to how many scenes play it; a tone no scene plays is absent. */
   toneUseCounts: () => invoke<Record<number, number>>("tone_use_counts"),
-  sceneLoadStates: () => invoke<Record<number, LoadState>>("scene_load_states"),
+  /** Scenes and tones that name an expansion; any other asset is absent, and plays. */
+  loadStates: () => invoke<Record<number, LoadInfo>>("load_states"),
+  sceneLoadStates: async () => {
+    const info = await invoke<Record<number, LoadInfo>>("load_states");
+    return Object.fromEntries(Object.entries(info).map(([id, i]) => [id, i.state])) as Record<number, LoadState>;
+  },
   getAsset: (id: number) => invoke<Asset>("get_asset", { id }),
   listSources: (includeArchived = false) =>
     invoke<Source[]>("list_sources", { includeArchived }),

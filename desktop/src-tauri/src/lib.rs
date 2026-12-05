@@ -276,13 +276,14 @@ fn scenes_using(
 /// How many scenes play each tone that any scene plays.
 #[tauri::command]
 fn tone_use_counts(state: tauri::State<'_, AppState>) -> CmdResult<HashMap<i64, usize>> {
-    with(&state, links::use_counts)
+    with(&state, |ws| Ok(links::use_counts(ws)?.as_ref().clone()))
 }
 
-/// Whether each scene plays, waits on an owned expansion, or needs one not owned.
+/// For every scene and tone that names an expansion: whether it plays, waits on an owned
+/// expansion or needs one not owned, and the codes that decide it. Others are absent: they play.
 #[tauri::command]
-fn scene_load_states(state: tauri::State<'_, AppState>) -> CmdResult<HashMap<i64, LoadState>> {
-    with(&state, catalog::scene_load_states)
+fn load_states(state: tauri::State<'_, AppState>) -> CmdResult<HashMap<i64, LoadInfo>> {
+    with(&state, catalog::load_states)
 }
 
 #[tauri::command]
@@ -494,7 +495,7 @@ pub fn run() {
             zone_links_for_scene,
             scenes_using,
             tone_use_counts,
-            scene_load_states,
+            load_states,
             get_asset,
             list_sources,
             list_files,

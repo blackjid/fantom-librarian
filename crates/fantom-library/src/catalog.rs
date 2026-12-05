@@ -233,19 +233,16 @@ fn select(ws: &Workspace, query: &Query) -> Result<Vec<Asset>> {
     Ok(out)
 }
 
-/// Whether each scene plays on the instrument as the inventory stands.
-pub fn scene_load_states(ws: &Workspace) -> Result<HashMap<i64, LoadState>> {
+/// What each asset that names an expansion needs, and whether it plays as the inventory stands.
+///
+/// Scenes and tones alike, by one rule. An asset that names no expansion is absent: it plays.
+pub fn load_states(ws: &Workspace) -> Result<HashMap<i64, LoadInfo>> {
     let held = expansion_inventory(ws)?;
-    let scenes = select(
-        ws,
-        &Query {
-            kind: Some(AssetKind::Scene),
-            ..Default::default()
-        },
-    )?;
-    Ok(scenes
+    let assets = select(ws, &Query::default())?;
+    Ok(assets
         .iter()
-        .map(|scene| (scene.id, facet::load_state(scene, &held)))
+        .map(|asset| (asset.id, facet::load_info(asset, &held)))
+        .filter(|(_, info)| !info.codes.is_empty())
         .collect())
 }
 

@@ -12,7 +12,9 @@
 use fantom_core::model::{model_label, ToneType};
 use fantom_core::requirements::{is_factory_bank, ExpansionInventory, Holding};
 
-use crate::model::{Asset, AssetDetail, Facet, Facets, LoadState, Plays, Query};
+use crate::model::{
+    Asset, AssetDetail, Facet, Facets, LoadInfo, LoadState, NeededCode, Plays, Query,
+};
 
 /// The types an asset is, or plays.
 ///
@@ -132,21 +134,36 @@ pub fn needs_uninstalled_expansion(asset: &Asset, held: &ExpansionInventory) -> 
 
 /// What an asset's expansions say about playing it now. A user tone a scene needs is not weighed
 /// here: it travels with the file.
-pub fn load_state(asset: &Asset, held: &ExpansionInventory) -> LoadState {
-    let missing: Vec<&str> = expansion_codes(asset)
-        .into_iter()
-        .filter(|code| !held.is_installed(code))
-        .collect();
-    if missing.is_empty() {
+///
+/// The one rule behind every dot and every "needs" line: the codes are the asset's own, each with
+/// what the inventory holds for it.
+pub fn load_info(asset: &Asset, held: &ExpansionInventory) -> LoadInfo {
+    let mut codes: Vec<NeededCode> = Vec::new();
+    for code in expansion_codes(asset) {
+        if !codes.iter().any(|seen| seen.code == code) {
+            codes.push(NeededCode {
+                code: code.to_string(),
+                holding: held.holding(code),
+            });
+        }
+    }
+    let missing = || {
+        codes
+            .iter()
+            .filter(|needed| needed.holding != Holding::Loaded)
+    };
+    let state = if missing().next().is_none() {
         LoadState::Plays
-    } else if missing
-        .iter()
-        .all(|code| held.holding(code) == Holding::Owned)
-    {
+    } else if missing().all(|needed| needed.holding == Holding::Owned) {
         LoadState::Loadable
     } else {
         LoadState::Missing
-    }
+    };
+    LoadInfo { state, codes }
+}
+
+pub fn load_state(asset: &Asset, held: &ExpansionInventory) -> LoadState {
+    load_info(asset, held).state
 }
 
 fn expansion_codes(asset: &Asset) -> Vec<&str> {
@@ -403,6 +420,40 @@ mod tests {
         held.record("EXSN01", Holding::Loaded);
         assert_eq!(load_state(&needs, &held), LoadState::Plays);
         assert_eq!(load_state(&scene(&[], &[]), &held), LoadState::Plays);
+    }
+
+    #[test]
+    fn the_codes_that_decide_a_state_come_with_what_is_held() {
+        let needs = scene(
+            &[],
+            &[
+                "SN-AP EXSN01 PC 001",
+                "SN-AP EXSN01 PC 002",
+                "SN-AP EXSN02 PC 001",
+            ],
+        );
+        let mut held = ExpansionInventory::default();
+        held.record("EXSN01", Holding::Loaded);
+        held.record("EXSN02", Holding::Owned);
+        let info = load_info(&needs, &held);
+        assert_eq!(info.state, LoadState::Loadable);
+        let codes: Vec<_> = info
+            .codes
+            .iter()
+            .map(|needed| (needed.code.as_str(), needed.holding))
+            .collect();
+        // One entry per code, however many zones reach for it.
+        assert_eq!(
+            codes,
+            [("EXSN01", Holding::Loaded), ("EXSN02", Holding::Owned)]
+        );
+
+        // A tone answers by the same rule, through its bank.
+        let mut sound = tone("ZEN-Core", None);
+        if let AssetDetail::Tone(detail) = &mut sound.detail {
+            detail.bank = Some("EXSN03".into());
+        }
+        assert_eq!(load_info(&sound, &held).state, LoadState::Missing);
     }
 
     #[test]
