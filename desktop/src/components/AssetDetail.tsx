@@ -801,6 +801,7 @@ function ToneCell({
     >
       {probable && <span className="text-muted-foreground">≈</span>}
       <span className="truncate">{zone.tone}</span>
+      {link.archived && <span className="shrink-0 text-muted-foreground">· archived</span>}
       <ArrowUpRight className="size-3 shrink-0 text-muted-foreground" />
     </button>
   );

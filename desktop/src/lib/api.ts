@@ -274,6 +274,8 @@ export interface ZoneLink {
   zone: number;
   tone_id: number | null;
   confidence: Confidence;
+  /** The linked tone is archived. */
+  archived: boolean;
 }
 
 /** Whether a scene sounds as the expansion inventory stands: loaded, owned-not-loaded, unowned. */
@@ -290,6 +292,7 @@ export interface LoadInfo {
   kind: AssetKind;
   state: LoadState;
   codes: NeededCode[];
+  archived: boolean;
 }
 
 /** Where an asset came from: the instrument itself, or one of your files. */

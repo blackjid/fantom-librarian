@@ -1,7 +1,7 @@
 import type { Asset, LoadInfo, LoadState, NeededCode, Song } from "@/lib/api";
 
 /** What an asset that names no expansion reads as: the backend leaves it out. */
-const PLAYS: LoadInfo = { kind: "scene", state: "plays", codes: [] };
+const PLAYS: LoadInfo = { kind: "scene", state: "plays", codes: [], archived: false };
 
 /** One asset's verdict and the codes behind it, from the backend's own rule. */
 export function infoOf(infos: Record<number, LoadInfo>, id: number): LoadInfo {

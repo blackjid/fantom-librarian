@@ -426,6 +426,9 @@ pub struct LoadInfo {
     pub kind: AssetKind,
     pub state: LoadState,
     pub codes: Vec<NeededCode>,
+    /// The asset is archived, so lists that hide archived assets leave it out of their counts.
+    #[serde(default)]
+    pub archived: bool,
 }
 
 /// One value a facet can take, and how many assets in scope take it.

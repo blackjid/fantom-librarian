@@ -34,6 +34,9 @@ pub struct ZoneLink {
     pub zone: u8,
     pub tone_id: Option<i64>,
     pub confidence: Confidence,
+    /// The tone is archived. A live tone with the same match always wins over an archived one.
+    #[serde(default)]
+    pub archived: bool,
 }
 
 /// Every non-archived scene's played zones.
@@ -73,7 +76,8 @@ pub fn use_counts(ws: &Workspace) -> Result<Arc<HashMap<i64, usize>>> {
 /// What every link answer is computed from, kept until the catalog next changes.
 ///
 /// The generation is the connection's own count of rows changed, so an import, rescan, archive or
-/// rename each retire it without anyone having to remember to.
+/// rename each retire it without anyone having to remember to. A rolled-back transaction leaves
+/// the count where it was, which is safe only because no link answer is computed inside one.
 pub(crate) struct Index {
     resolver: Resolver,
     all: OnceLock<Vec<ZoneLink>>,
@@ -122,14 +126,15 @@ fn index(ws: &Workspace) -> Result<Arc<Index>> {
 struct Held {
     id: i64,
     name: String,
+    archived: bool,
 }
 
 /// The catalog tables a zone is looked up in.
 struct Resolver {
     live_scenes: Vec<(i64, String)>,
-    factory: HashMap<String, i64>,
+    factory: HashMap<String, (i64, bool)>,
     by_slot: HashMap<(i64, String, i64), Held>,
-    by_name: HashMap<String, Vec<i64>>,
+    by_name: HashMap<String, Vec<(i64, bool)>>,
     files_of: HashMap<i64, Vec<i64>>,
     /// Expansion products can share an address, so it only names a tone when one product answers.
     products: HashMap<(u8, u8, u8), Vec<&'static str>>,
@@ -139,21 +144,33 @@ impl Resolver {
     fn load(ws: &Workspace) -> Result<Self> {
         let db = ws.db();
 
-        let mut factory: HashMap<String, i64> = HashMap::new();
+        // Archived tones are kept so a scene that still uses one can show it; a live one wins.
+        let mut factory: HashMap<String, (i64, bool)> = HashMap::new();
         let mut stmt = db.prepare(
-            "SELECT id, identity_hash FROM assets
-              WHERE kind = 'tone' AND origin = 'factory' AND archived_at IS NULL",
+            "SELECT id, identity_hash, archived_at IS NOT NULL FROM assets
+              WHERE kind = 'tone' AND origin = 'factory'",
         )?;
-        for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
-            let (id, identity) = row?;
-            factory.insert(identity, id);
+        for row in stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
+        })? {
+            let (id, identity, archived) = row?;
+            match factory.get(&identity) {
+                Some((_, false)) if archived => {}
+                _ => {
+                    factory.insert(identity, (id, archived));
+                }
+            }
         }
 
         let mut by_slot: HashMap<(i64, String, i64), Held> = HashMap::new();
         let mut stmt = db.prepare(
-            "SELECT o.file_id, o.area, o.slot, a.id, o.name_at_import
+            "SELECT o.file_id, o.area, o.slot, a.id, o.name_at_import, a.archived_at IS NOT NULL
                FROM occurrences o JOIN assets a ON a.id = o.asset_id
-              WHERE a.kind = 'tone' AND a.origin = 'user' AND a.archived_at IS NULL",
+              WHERE a.kind = 'tone' AND a.origin = 'user'",
         )?;
         for row in stmt.query_map([], |r| {
             Ok((
@@ -165,21 +182,33 @@ impl Resolver {
                 Held {
                     id: r.get(3)?,
                     name: r.get(4)?,
+                    archived: r.get(5)?,
                 },
             ))
         })? {
             let (key, held) = row?;
-            by_slot.insert(key, held);
+            match by_slot.get(&key) {
+                Some(live) if held.archived && !live.archived => {}
+                _ => {
+                    by_slot.insert(key, held);
+                }
+            }
         }
 
-        let mut by_name: HashMap<String, Vec<i64>> = HashMap::new();
+        let mut by_name: HashMap<String, Vec<(i64, bool)>> = HashMap::new();
         let mut stmt = db.prepare(
-            "SELECT id, fantom_name FROM assets
-              WHERE kind = 'tone' AND origin = 'user' AND archived_at IS NULL",
+            "SELECT id, fantom_name, archived_at IS NOT NULL FROM assets
+              WHERE kind = 'tone' AND origin = 'user'",
         )?;
-        for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
-            let (id, name) = row?;
-            by_name.entry(name).or_default().push(id);
+        for row in stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
+        })? {
+            let (id, name, archived) = row?;
+            by_name.entry(name).or_default().push((id, archived));
         }
 
         let mut files_of: HashMap<i64, Vec<i64>> = HashMap::new();
@@ -238,18 +267,19 @@ impl Resolver {
             .iter()
             .filter(|zone| zone.state != "unused")
             .map(|zone| {
-                let (tone_id, confidence) = self.zone(files, zone);
+                let (tone_id, confidence, archived) = self.zone(files, zone);
                 ZoneLink {
                     scene_id,
                     zone: zone.number,
                     tone_id,
                     confidence,
+                    archived,
                 }
             })
             .collect()
     }
 
-    fn zone(&self, files: &[i64], zone: &ZoneDetail) -> (Option<i64>, Confidence) {
+    fn zone(&self, files: &[i64], zone: &ZoneDetail) -> (Option<i64>, Confidence, bool) {
         let Some((spec, index)) = address::resolve(zone.msb, zone.lsb, zone.pc) else {
             return self.built_in(zone);
         };
@@ -262,21 +292,36 @@ impl Resolver {
                 }
             }
         }
+        // A live tone at the address outranks an archived one.
+        if hits.iter().any(|held| !held.archived) {
+            hits.retain(|held| !held.archived);
+        }
         // The name the file gave the record has to be the one the zone shows.
         let named: Vec<&&Held> = hits.iter().filter(|held| held.name == zone.tone).collect();
         match named.as_slice() {
-            [one] if hits.len() == 1 => (Some(one.id), Confidence::Exact),
-            [first, ..] => (Some(first.id), Confidence::Probable),
-            [] => match self.by_name.get(&zone.tone).map(Vec::as_slice) {
-                Some([one]) if zone.tone != "—" => (Some(*one), Confidence::Probable),
-                _ => (None, Confidence::Unresolved),
+            [one] if hits.len() == 1 => (Some(one.id), Confidence::Exact, one.archived),
+            [first, ..] => (Some(first.id), Confidence::Probable, first.archived),
+            [] => match self.by_name.get(&zone.tone) {
+                Some(all) if zone.tone != "—" => {
+                    let live: Vec<&(i64, bool)> = all.iter().filter(|(_, a)| !a).collect();
+                    let pool = if live.is_empty() {
+                        all.iter().collect()
+                    } else {
+                        live
+                    };
+                    match pool.as_slice() {
+                        [(id, archived)] => (Some(*id), Confidence::Probable, *archived),
+                        _ => (None, Confidence::Unresolved, false),
+                    }
+                }
+                _ => (None, Confidence::Unresolved, false),
             },
         }
     }
 
     /// A built-in sound, by address. When one expansion product owns the address its own row is
     /// the answer; the unqualified identity is what rows seeded before products were named carry.
-    fn built_in(&self, zone: &ZoneDetail) -> (Option<i64>, Confidence) {
+    fn built_in(&self, zone: &ZoneDetail) -> (Option<i64>, Confidence, bool) {
         let at = format!("{}/{}/{}", zone.msb, zone.lsb, zone.pc);
         let product = match self
             .products
@@ -287,8 +332,8 @@ impl Resolver {
             _ => None,
         };
         match product.or_else(|| self.factory.get(&format!("factory:{at}"))) {
-            Some(id) => (Some(*id), Confidence::Exact),
-            None => (None, Confidence::Unresolved),
+            Some((id, archived)) => (Some(*id), Confidence::Exact, *archived),
+            None => (None, Confidence::Unresolved, false),
         }
     }
 }
@@ -396,9 +441,13 @@ mod tests {
         }
 
         fn link(&self, zone: u8) -> (Option<i64>, Confidence) {
-            let links = zones_of(&self.ws, 1).unwrap();
-            let link = links.iter().find(|link| link.zone == zone).unwrap();
+            let link = self.full(zone);
             (link.tone_id, link.confidence)
+        }
+
+        fn full(&self, zone: u8) -> ZoneLink {
+            let links = zones_of(&self.ws, 1).unwrap();
+            links.into_iter().find(|link| link.zone == zone).unwrap()
         }
     }
 
@@ -433,11 +482,45 @@ mod tests {
         assert_eq!(use_counts(&fx.ws).unwrap().get(&2), Some(&1));
 
         crate::catalog::archive_asset(&fx.ws, 2, true).unwrap();
-        assert_eq!(fx.link(1), (None, Confidence::Unresolved));
-        assert!(use_counts(&fx.ws).unwrap().is_empty());
+        // Still linked, but marked: a scene that uses an archived tone must not lose it.
+        let link = fx.full(1);
+        assert_eq!(
+            (link.tone_id, link.confidence, link.archived),
+            (Some(2), Confidence::Exact, true)
+        );
 
         crate::catalog::archive_asset(&fx.ws, 2, false).unwrap();
         assert_eq!(fx.link(1), (Some(2), Confidence::Exact));
+        assert!(!fx.full(1).archived);
+    }
+
+    /// An archived tone is not a confident wrong one: a live tone at the address wins, and a
+    /// name clash among archived ones stays unresolved.
+    #[test]
+    fn a_live_tone_outranks_an_archived_one() {
+        let fx = fixture(&[(3, "Warm Pad")]);
+        fx.occurrence(1, 2, 0, "PRFa", "Scene");
+        fx.tone(2, "Warm Pad", 1, 3);
+        fx.tone(3, "Warm Pad", 2, 3);
+        crate::catalog::archive_asset(&fx.ws, 2, true).unwrap();
+        let link = fx.full(1);
+        assert_eq!(
+            (link.tone_id, link.confidence, link.archived),
+            (Some(3), Confidence::Exact, false)
+        );
+        crate::catalog::archive_asset(&fx.ws, 3, true).unwrap();
+        assert_eq!(fx.link(1).1, Confidence::Probable);
+        assert!(fx.full(1).archived);
+    }
+
+    /// Counts are of live scenes only.
+    #[test]
+    fn an_archived_scene_is_not_a_use() {
+        let fx = fixture(&[(3, "Warm Pad")]);
+        fx.tone(2, "Warm Pad", 1, 3);
+        assert_eq!(use_counts(&fx.ws).unwrap().get(&2), Some(&1));
+        crate::catalog::archive_asset(&fx.ws, 1, true).unwrap();
+        assert!(use_counts(&fx.ws).unwrap().is_empty());
     }
 
     /// Where one product owns an address, its own row answers over the unqualified legacy one.
@@ -469,6 +552,9 @@ mod tests {
             .unwrap();
         let zone = zone(1, (*msb, *lsb, *pc), "");
         let resolver = Resolver::load(&fx.ws).unwrap();
-        assert_eq!(resolver.built_in(&zone), (Some(11), Confidence::Exact));
+        assert_eq!(
+            resolver.built_in(&zone),
+            (Some(11), Confidence::Exact, false)
+        );
     }
 }
