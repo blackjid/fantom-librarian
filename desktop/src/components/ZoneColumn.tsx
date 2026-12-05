@@ -196,16 +196,7 @@ function Zones({
           {scene.memo && ` · ${scene.memo}`}
         </p>
         {needs.length > 0 && (
-          <p className="mt-1 text-xs text-amber-500">⚠ Needs expansion: {needs.join(", ")}</p>
-        )}
-        {detail.groups.length > 0 && (
-          <ul className="mt-1 flex flex-wrap gap-x-4 text-xs text-muted-foreground">
-            {detail.groups.map((group) => (
-              <li key={group.number} title="A keyboard group switches these zones on together">
-                Group {group.number}: {group.zones.length === 1 ? "zone" : "zones"} {zoneSpan(group.zones)}
-              </li>
-            ))}
-          </ul>
+          <p className="mt-1 text-xs text-warn">⚠ Needs expansion: {needs.join(", ")}</p>
         )}
       </div>
 
@@ -232,6 +223,7 @@ function Zones({
               link={links[z.number]}
               selected={z.number === zone && !onFold}
               needs={needs.includes(z.bank)}
+              groups={detail.groups.filter((g) => g.zones.includes(z.number)).map((g) => g.number)}
               onSelect={() => {
                 setOnFold(false);
                 listRef.current?.focus();
@@ -265,68 +257,96 @@ function Zones({
           )}
         </ul>
       </div>
+      <Legend />
     </>
   );
 }
 
-/** MIDI notes, 0 (C-1) to 127 (G9): the whole axis every bar is drawn against. */
-const KEYS = 128;
-const at = (n: number) => `${(n / KEYS) * 100}%`;
-/** The notes that sit between two white keys. */
-const BLACK = new Set([1, 3, 6, 8, 10]);
-
-/** "1–5" for a run, "1, 3" for a gap. */
-function zoneSpan(numbers: number[]): string {
-  const sorted = [...numbers].sort((a, b) => a - b);
-  const run = sorted.every((n, i) => i === 0 || n === sorted[i - 1]! + 1);
-  return run && sorted.length > 2
-    ? `${sorted[0]}–${sorted[sorted.length - 1]}`
-    : sorted.join(", ");
+/** What each bar style means, one calm line under the rows. */
+function Legend() {
+  const swatch = "inline-block h-2 w-4 shrink-0 rounded-[2px] align-middle";
+  return (
+    <p
+      className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-2 text-[11px] text-muted-foreground"
+      aria-label="Bar styles"
+    >
+      {(["on", "muted", "grouped", "off"] as const).map((state) => (
+        <span key={state} className="flex items-center gap-1.5">
+          <span className={cn(swatch, BAR[state])} aria-hidden />
+          {{ on: "on", muted: "muted", grouped: "by group", off: "off" }[state]}
+        </span>
+      ))}
+    </p>
+  );
 }
 
-/** The axis above the rows: a label at every C, and a thin piano strip to read the notes by. */
+/**
+ * The axis is the instrument's own keyboard, A0 to C8: 52 white keys of equal width. A note sits
+ * where its key does, so a bar's ends land on real keys; anything beyond is clipped.
+ */
+const LOWEST = 21;
+const HIGHEST = 108;
+const WHITES = 52;
+/** The notes that sit between two white keys. */
+const BLACK = new Set([1, 3, 6, 8, 10]);
+const BLACK_WIDTH = 0.6;
+/** How many white keys lie below a note, counting from A0. */
+const whitesBelow = (n: number) => {
+  let count = 0;
+  for (let k = LOWEST; k < n; k++) if (!BLACK.has(k % 12)) count++;
+  return count;
+};
+/** A key's left and right edges on the axis, in white-key widths. */
+const left = (n: number) => whitesBelow(n) - (BLACK.has(n % 12) ? BLACK_WIDTH / 2 : 0);
+const right = (n: number) => whitesBelow(n) + (BLACK.has(n % 12) ? BLACK_WIDTH / 2 : 1);
+const pct = (x: number) => `${(x / WHITES) * 100}%`;
+const clamp = (n: number) => Math.min(Math.max(n, LOWEST), HIGHEST);
+
+/** The axis above the rows: a label at every C, and the keyboard itself to read the notes by. */
 function KeyAxis() {
+  const cs = Array.from({ length: 8 }, (_, i) => 24 + i * 12);
   return (
     <div className="sticky top-0 z-10 bg-panel px-4 pt-1 pb-1.5" aria-hidden>
       <div className="relative h-4 text-[10px] leading-4 tabular-nums">
-        {Array.from({ length: 11 }, (_, octave) => octave * 12).map((n) => (
+        {cs.map((n) => (
           <span
             key={n}
             className={cn(
-              "absolute top-0 h-full border-l pl-0.5",
+              "absolute top-0 h-full pl-0.5",
+              n === 108 ? "border-r pr-0.5" : "border-l",
               n === 60
                 ? "border-foreground/50 font-medium text-foreground"
                 : "border-border text-muted-foreground",
             )}
-            style={{ left: at(n) }}
+            style={n === 108 ? { right: 0 } : { left: pct(left(n)) }}
           >
             {note(n)}
           </span>
         ))}
       </div>
       <svg
-        viewBox={`0 0 ${KEYS} 10`}
+        viewBox={`0 0 ${WHITES} 10`}
         preserveAspectRatio="none"
-        className="block h-2.5 w-full overflow-hidden rounded-[2px]"
+        className="block h-3 w-full overflow-hidden rounded-[2px]"
       >
-        {Array.from({ length: KEYS }, (_, n) => n)
+        {Array.from({ length: HIGHEST - LOWEST + 1 }, (_, i) => LOWEST + i)
           .filter((n) => !BLACK.has(n % 12))
           .map((n) => (
             <rect
               key={n}
-              x={n}
+              x={left(n)}
               y={0}
               width={1}
               height={10}
-              className="fill-foreground/15 stroke-panel"
+              className="fill-panel-raised stroke-border dark:fill-foreground/60 dark:stroke-panel"
               strokeWidth={1}
               vectorEffect="non-scaling-stroke"
             />
           ))}
-        {Array.from({ length: KEYS }, (_, n) => n)
+        {Array.from({ length: HIGHEST - LOWEST + 1 }, (_, i) => LOWEST + i)
           .filter((n) => BLACK.has(n % 12))
           .map((n) => (
-            <rect key={n} x={n} y={0} width={1} height={6} className="fill-foreground/55" />
+            <rect key={n} x={left(n)} y={0} width={BLACK_WIDTH} height={6} className="fill-foreground/80 dark:fill-background" />
           ))}
       </svg>
     </div>
@@ -337,13 +357,13 @@ function KeyAxis() {
 function Octaves() {
   return (
     <div className="pointer-events-none absolute inset-y-0 right-4 left-4" aria-hidden>
-      <div
-        className="absolute inset-0"
-        style={{
-          backgroundImage: `repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px ${(12 / KEYS) * 100}%)`,
-        }}
-      />
-      <div className="absolute inset-y-0 w-px bg-foreground/20" style={{ left: at(60) }} />
+      {Array.from({ length: 8 }, (_, i) => 24 + i * 12).map((n) => (
+        <div
+          key={n}
+          className={cn("absolute inset-y-0 w-px", n === 60 ? "bg-foreground/20" : "bg-border")}
+          style={{ left: pct(left(n)) }}
+        />
+      ))}
     </div>
   );
 }
@@ -363,12 +383,15 @@ function ZoneRow({
   link,
   selected,
   needs,
+  groups,
   onSelect,
 }: {
   zone: ZoneDetail;
   link: ZoneLink | undefined;
   selected: boolean;
   needs: boolean;
+  /** The keyboard groups that switch this zone on. */
+  groups: number[];
   onSelect: () => void;
 }) {
   const state = ZONE_STATE[zone.state];
@@ -376,20 +399,33 @@ function ZoneRow({
   const probable = link?.confidence === "probable";
   const low = Math.min(zone.key_low, zone.key_high);
   const high = Math.max(zone.key_low, zone.key_high);
-  const span = high - low + 1;
+  // The bar is drawn on the 88 keys; a zone reaching past either end is clipped, with a hint.
+  const first = clamp(low);
+  const last = clamp(high);
+  const clipLow = low < LOWEST;
+  const clipHigh = high > HIGHEST;
+  const x0 = left(first);
+  const x1 = right(last);
   const velocity =
     zone.velocity_low > 1 || zone.velocity_high < 127
       ? ` · v${zone.velocity_low}–${zone.velocity_high}`
       : "";
   const keys = `${note(low)}–${note(high)}${velocity}`;
   // Wide bars carry their range; narrow ones put it on the roomier side.
-  const inside = span >= 56;
-  const right = (low + high) / 2 < KEYS / 2;
+  const inside = x1 - x0 >= 26;
+  const labelRight = (x0 + x1) / 2 < WHITES / 2;
   return (
-    <li id={`zone-${zone.number}`} role="option" aria-selected={selected} className="relative">
+    <li
+      id={`zone-${zone.number}`}
+      role="option"
+      aria-selected={selected}
+      aria-label={unresolved ? zoneAddress(zone) : zone.tone}
+      className="relative"
+    >
       <button
         type="button"
         tabIndex={-1}
+        aria-label={unresolved ? zoneAddress(zone) : zone.tone}
         onClick={onSelect}
         title={state.hint}
         className={cn(
@@ -413,8 +449,16 @@ function ZoneRow({
               </span>
             )}
             {link?.archived && <span className="shrink-0 text-xs text-muted-foreground">archived</span>}
+            {groups.length > 0 && (
+              <span
+                className="shrink-0 rounded-[3px] border px-1 text-[10px] leading-4 text-muted-foreground"
+                title={`Keyboard group ${groups.join(", ")} switches this zone on`}
+              >
+                {groups.map((g) => `G${g}`).join(" ")}
+              </span>
+            )}
             {needs && (
-              <span className="shrink-0 text-amber-500" role="img" aria-label={`Needs ${zone.bank}`} title={`Needs ${zone.bank}`}>
+              <span className="shrink-0 text-warn" role="img" aria-label={`Needs ${zone.bank}`} title={`Needs ${zone.bank}`}>
                 ⚠
               </span>
             )}
@@ -431,8 +475,10 @@ function ZoneRow({
               BAR[zone.state],
               selected && "outline-2 -outline-offset-1 outline-foreground/60",
             )}
-            style={{ left: at(low), width: at(span) }}
+            style={{ left: pct(x0), width: pct(x1 - x0) }}
           >
+            {clipLow && <span className="absolute left-0.5 text-[9px] leading-none" aria-hidden>←</span>}
+            {clipHigh && <span className="absolute right-0.5 text-[9px] leading-none" aria-hidden>→</span>}
             {inside && (
               <span className="mx-auto rounded-[2px] bg-background/80 px-1 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap text-foreground">
                 {keys}
@@ -442,7 +488,9 @@ function ZoneRow({
           {!inside && (
             <span
               className="absolute top-1/2 -translate-y-1/2 font-mono text-[10px] leading-none whitespace-nowrap text-muted-foreground"
-              style={right ? { left: `calc(${at(high + 1)} + 4px)` } : { right: `calc(${at(KEYS - low)} + 4px)` }}
+              style={
+                labelRight ? { left: `calc(${pct(x1)} + 4px)` } : { right: `calc(${pct(WHITES - x0)} + 4px)` }
+              }
             >
               {keys}
             </span>

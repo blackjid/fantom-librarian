@@ -3,7 +3,7 @@ import { ArrowUpRight, Check, Copy, Search } from "lucide-react";
 import { api, type Asset, type ZoneDetail, type ZoneLink } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { neededCodes, zoneAddress } from "@/components/ZoneColumn";
-import { note, pan, plural, range, signed } from "@/lib/format";
+import { categoryName, note, pan, plural, range, signed } from "@/lib/format";
 
 const SHOWN_SCENES = 12;
 
@@ -11,7 +11,7 @@ const SHOWN_SCENES = 12;
 export function toneLine(tone: Asset): string {
   if (tone.detail.kind !== "tone") return "";
   const { engine, bank, address, category } = tone.detail;
-  return [engine, bank && address ? `${bank} ${address.pc + 1}` : bank, category]
+  return [engine, bank && address ? `${bank} ${address.pc + 1}` : bank, category && categoryName(category)]
     .filter(Boolean)
     .join(" · ");
 }
@@ -209,7 +209,7 @@ export function TonePane({
                   {tone ? toneLine(tone) : `${zone.engine} · ${zone.bank}`}
                 </p>
                 {needs && (
-                  <p className="text-xs text-amber-500">⚠ Needs expansion {zone.bank}</p>
+                  <p className="text-xs text-warn">⚠ Needs expansion {zone.bank}</p>
                 )}
                 {probable && (
                   <p className="text-xs text-muted-foreground">

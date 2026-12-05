@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, message, type Asset, type Facet, type ZoneDetail } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { categoryName, categoryOrder } from "@/lib/format";
+import { Check, ChevronDown } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { AssetList } from "@/components/AssetList";
 import { toneLine, UsedIn } from "@/components/TonePane";
 import {
@@ -14,9 +23,6 @@ import {
 /** The bank chip for the user's own tones, which no built-in bank holds. */
 const USER = "USER";
 
-/** `35:Synth Brass` as Roland files it; the number only orders the chips. */
-const categoryName = (category: string) => category.replace(/^\d+:/, "");
-const categoryOrder = (category: string) => Number.parseInt(category, 10) || 0;
 
 /**
  * Browse the library's tones from a zone, to look at alternatives to what it plays. It starts on
@@ -146,6 +152,17 @@ export function TonePicker({
   );
   const shown = preview ?? current;
   const focusSearch = () => searchRef.current?.focus();
+  /** From a chip: ↓ goes to the list, and a printable key goes on into the search. */
+  const fromChip = {
+    onDown: () => {
+      listRef.current?.focus();
+      if (!tones.some((t) => t.id === preview?.id) && tones[0]) setPreview(tones[0]);
+    },
+    onType: (key: string) => {
+      setSearch((value) => value + key);
+      focusSearch();
+    },
+  };
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -206,7 +223,8 @@ export function TonePicker({
                       setBank(null);
                       setCategory(null);
                     }}
-                    onClicked={focusSearch}
+                    onChosen={focusSearch}
+                    {...fromChip}
                   />
                   {type && (
                     <Chips
@@ -223,18 +241,44 @@ export function TonePicker({
                         setBank(value);
                         setCategory(null);
                       }}
-                      onClicked={focusSearch}
+                      onChosen={focusSearch}
+                    {...fromChip}
                     />
                   )}
                   {categories.length > 0 && (
-                    <Chips
-                      label="Category"
-                      values={categories.map((c) => ({ value: c, label: categoryName(c) }))}
-                      chosen={category}
-                      onChoose={setCategory}
-                      onClicked={focusSearch}
-                      scroll
-                    />
+                    <div className="flex items-center gap-2">
+                      <span className="w-[3.25rem] shrink-0 text-[10px] tracking-wider text-muted-foreground uppercase">
+                        Category
+                      </span>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="outline" size="xs" className="min-w-0 max-w-full justify-between">
+                            <span className="truncate">{category ? categoryName(category) : "All"}</span>
+                            <ChevronDown data-icon="inline-end" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="start"
+                          className="max-h-72 overflow-y-auto"
+                          // The caret goes back to the search, not to the button.
+                          onCloseAutoFocus={(event) => {
+                            event.preventDefault();
+                            focusSearch();
+                          }}
+                        >
+                          <DropdownMenuItem onSelect={() => setCategory(null)}>
+                            {category === null && <Check />}
+                            All
+                          </DropdownMenuItem>
+                          {categories.map((c) => (
+                            <DropdownMenuItem key={c} onSelect={() => setCategory(c)}>
+                              {category === c && <Check />}
+                              {categoryName(c)}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
                   )}
                   {current && (
                     <button
@@ -264,6 +308,7 @@ export function TonePicker({
                     {toneLine(shown)}
                     {shown.id === current?.id && " · plays in this zone"}
                   </p>
+                  <Origin tone={shown} />
                 </div>
                 <UsedIn toneId={shown.id} onOpenScene={onOpenScene} />
               </div>
@@ -283,17 +328,20 @@ function Chips({
   values,
   chosen,
   onChoose,
-  onClicked,
-  scroll,
+  onChosen,
+  onDown,
+  onType,
 }: {
   label: string;
   values: { value: string; label: string }[];
   chosen: string | null;
   onChoose: (value: string | null) => void;
-  /** After a mouse click, so the caret goes back to the search. */
-  onClicked?: () => void;
-  /** Cap the row's height and scroll it, for a long run of chips. */
-  scroll?: boolean;
+  /** After a choice, by mouse or key, so the caret goes back to the search. */
+  onChosen?: () => void;
+  /** ↓ leaves the chips for the list. */
+  onDown?: () => void;
+  /** A printable key is search text. */
+  onType?: (key: string) => void;
 }) {
   const group = useRef<HTMLDivElement>(null);
   const stop = values.some((v) => v.value === chosen) ? chosen : values[0]?.value;
@@ -306,8 +354,18 @@ function Chips({
         ref={group}
         role="group"
         aria-label={label}
-        className={cn("flex min-w-0 flex-wrap gap-1", scroll && "scroll-region max-h-[3.75rem]")}
+        className="flex min-w-0 flex-wrap gap-1"
         onKeyDown={(event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            onDown?.();
+            return;
+          }
+          if (event.key.length === 1 && event.key !== " " && !event.metaKey && !event.ctrlKey && !event.altKey) {
+            event.preventDefault();
+            onType?.(event.key);
+            return;
+          }
           const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
           if (step === undefined) return;
           const chips = [...(group.current?.querySelectorAll<HTMLElement>("button") ?? [])];
@@ -322,9 +380,9 @@ function Chips({
             type="button"
             aria-pressed={v.value === chosen}
             tabIndex={v.value === stop ? 0 : -1}
-            onClick={(event) => {
+            onClick={() => {
               onChoose(v.value === chosen ? null : v.value);
-              if (event.detail > 0) onClicked?.();
+              onChosen?.();
             }}
             className={cn(
               "rounded-full border px-2 py-0.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -338,5 +396,20 @@ function Chips({
         ))}
       </div>
     </div>
+  );
+}
+
+/** Where a tone comes from: the instrument's own bank, or the pack and slot of a file. */
+function Origin({ tone }: { tone: Asset }) {
+  if (tone.origin === "factory") {
+    return <p className="text-xs text-muted-foreground">Built into the instrument</p>;
+  }
+  const from = tone.sources[0];
+  if (!from) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      From {from.source_name} · slot {from.slot + 1}
+      {tone.sources.length > 1 && ` (+${tone.sources.length - 1} more)`}
+    </p>
   );
 }
