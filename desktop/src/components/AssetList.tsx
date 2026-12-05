@@ -119,8 +119,6 @@ export function AssetList({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const filtered = Boolean(search) || Boolean(narrowed);
-  /** Set while the arrows walk the list, so the row stays at the edge instead of jumping to the middle. */
-  const stepping = useRef(false);
 
   // A whole backup is a couple of thousand sounds. Only the visible slice is in the DOM, which is
   // what keeps this list scrolling at the same speed however big the library gets.
@@ -132,12 +130,12 @@ export function AssetList({
     getItemKey: (index) => assets[index]?.id ?? index,
   });
 
-  // Keep the selected row on screen when the arrows walk it past either edge.
+  // Keep the selected row on screen. "auto" leaves a visible row where it is, so a click never
+  // moves the list; an off-screen row (arrows past an edge, a jump) scrolls in at the nearest edge.
   useEffect(() => {
     if (selectedId === null) return;
     const index = assets.findIndex((asset) => asset.id === selectedId);
-    if (index >= 0) virtual.scrollToIndex(index, { align: stepping.current ? "auto" : "center" });
-    stepping.current = false;
+    if (index >= 0) virtual.scrollToIndex(index, { align: "auto" });
     // Rows may arrive after the selection does (cross-navigation), so they count as a trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, assets, loading]);
@@ -171,7 +169,6 @@ export function AssetList({
     }
 
     event.preventDefault();
-    stepping.current = true;
     const target = assets[Math.min(Math.max(next, 0), assets.length - 1)];
     if (target) onSelect(target);
   }
