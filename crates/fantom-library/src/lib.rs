@@ -404,6 +404,31 @@ mod tests {
         assert!(piano.sources.is_empty(), "no file carries a built-in sound");
     }
 
+    #[test]
+    fn seeding_corrects_a_stale_category() {
+        let (_dir, mut ws) = workspace();
+        crate::factory::seed(&mut ws).unwrap();
+        let junk = "34:Synth Lead      Bank No. Tone Name";
+        ws.db()
+            .execute(
+                "UPDATE assets SET detail = json_set(detail, '$.category', ?1)
+                  WHERE fantom_name = 'Hover Dive 1'",
+                [junk],
+            )
+            .unwrap();
+        assert_eq!(crate::factory::seed(&mut ws).unwrap(), 0);
+        let cats: Vec<String> = catalog::assets(&ws, &Query::default())
+            .unwrap()
+            .iter()
+            .filter(|a| a.fantom_name == "Hover Dive 1")
+            .filter_map(|a| match &a.detail {
+                crate::model::AssetDetail::Tone(t) => t.category.clone(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cats, ["34:Synth Lead"]);
+    }
+
     /// Seeding puts sounds in the library and nothing else.
     ///
     /// The scenes a FANTOM ships with were seeded here once, from the names in Roland's sound
