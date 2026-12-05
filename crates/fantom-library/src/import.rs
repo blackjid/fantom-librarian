@@ -144,6 +144,7 @@ pub fn import(ws: &mut Workspace, paths: &[PathBuf], info: &SourceInfo) -> Resul
     }
 
     tx.commit()?;
+    crate::facet::index_pending(ws)?;
     tidy(&mut report.warnings);
     Ok(report)
 }

@@ -1055,4 +1055,466 @@ mod tests {
             "a scene was catalogued without knowing what engine it plays"
         );
     }
+
+    /// A workspace with the instrument's own sounds, imported scenes that reach different banks,
+    /// and tags and sources on some of them: enough variety for the SQL facets to differ from a
+    /// wrong answer.
+    fn varied_workspace() -> (tempfile::TempDir, Workspace) {
+        use crate::model::{AssetDetail, SceneDetail, ZoneDetail};
+        let (dir, mut ws) = workspace();
+        crate::factory::seed(&mut ws).unwrap();
+        let zone = |number: u8, state: &str, engine: &str, tone: &str| ZoneDetail {
+            number,
+            enabled: state == "on",
+            muted: false,
+            state: state.into(),
+            groups: Vec::new(),
+            engine: engine.into(),
+            bank: "PR-A".into(),
+            tone: tone.into(),
+            msb: 87,
+            lsb: 64,
+            pc: number,
+            key_low: 0,
+            key_high: 127,
+            velocity_low: 1,
+            velocity_high: 127,
+            level: 100,
+            pan: 0,
+            transpose: 0,
+            octave: 0,
+            midi_channel: 1,
+            arpeggio: false,
+        };
+        let db = ws.db();
+        db.execute(
+            "INSERT INTO sources (id, name, imported_at) VALUES (1, 'Pack', 10), (2, 'Other', 20)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO files (id, source_id, file_name, content_hash, size, stored_path, kind, status)
+             VALUES (1, 1, 'a.svd', 'h1', 1, 'originals/a', 'svd', 'ok'),
+                    (2, 2, 'b.svd', 'h2', 1, 'originals/b', 'svd', 'ok')",
+            [],
+        )
+        .unwrap();
+        type Spec<'a> = (
+            &'a str,
+            &'a [&'a str],
+            &'a [&'a str],
+            &'a [&'a str],
+            &'a [(&'a str, &'a str)],
+        );
+        let scenes: [Spec; 5] = [
+            ("Plain", &["ZEN-Core"], &[], &[], &[("on", "Stage Grand")]),
+            (
+                "Needs EXSN",
+                &["SN-AP", "ZEN-Core"],
+                &["SN-AP EXSN01 PC 001 \"Recording Grand\""],
+                &[],
+                &[("on", "Rhodes"), ("off", "Pad")],
+            ),
+            (
+                "Model",
+                &["MODEL"],
+                &["MODEL JP8 PC 003 \"Brass\""],
+                &[],
+                &[("on", "Brass"), ("unused", "Init")],
+            ),
+            (
+                "Bundled",
+                &["ZEN-Core"],
+                &[],
+                &["Warm Pad"],
+                &[("on", "Warm Pad")],
+            ),
+            ("Blank", &[], &[], &[], &[("unused", "Init")]),
+        ];
+        for (n, (name, engines, refs, user_tones, zones)) in scenes.iter().enumerate() {
+            let detail = AssetDetail::Scene(SceneDetail {
+                bpm: 120.0,
+                level: 100,
+                color: Some(n as u8),
+                active_zones: zones.len(),
+                zones: zones
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (state, tone))| zone(i as u8 + 1, state, "ZEN-Core", tone))
+                    .collect(),
+                engines: engines.iter().map(|e| e.to_string()).collect(),
+                groups: Vec::new(),
+                user_tones: user_tones.iter().map(|t| t.to_string()).collect(),
+                external_refs: refs
+                    .iter()
+                    .map(|r| r.to_string())
+                    .chain(["ZEN-Core PR-A PC 001 \"x\"".to_string()])
+                    .collect(),
+                factory_refs: Vec::new(),
+                requirements: Default::default(),
+            });
+            db.execute(
+                "INSERT INTO assets (id, kind, identity_hash, fantom_name, imported_name, memo, engine, detail, created_at)
+                 VALUES (?1, 'scene', ?2, ?3, ?3, 'memo', 'ZEN-Core', ?4, 0)",
+                rusqlite::params![
+                    900_000 + n as i64,
+                    format!("scene-{n}"),
+                    name,
+                    serde_json::to_string(&detail).unwrap()
+                ],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO occurrences (asset_id, file_id, slot, area, name_at_import)
+                 VALUES (?1, ?2, ?3, '', ?4)",
+                rusqlite::params![900_000 + n as i64, 1 + (n % 2) as i64, n as i64, name],
+            )
+            .unwrap();
+        }
+        // One scene in both packs, and a user tone from a file with a bank-less model selector.
+        db.execute(
+            "INSERT INTO occurrences (asset_id, file_id, slot, area, name_at_import)
+             VALUES (900000, 2, 7, '', 'Plain again')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO assets (id, kind, identity_hash, fantom_name, imported_name, engine, detail, created_at)
+             VALUES (900100, 'tone', 'user-tone', 'My Lead', 'My Lead', 'MODEL',
+                     '{\"kind\":\"tone\",\"engine\":\"MODEL\",\"area\":\"PRFa\",\"index\":0,\"model_id\":2}', 0)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO occurrences (asset_id, file_id, slot, area, name_at_import)
+             VALUES (900100, 1, 0, 'PRFa', 'My Lead')",
+            [],
+        )
+        .unwrap();
+        for (asset, tag) in [
+            (900_001, "keys"),
+            (900_001, "Live"),
+            (900_003, "keys"),
+            (900_100, "lead"),
+        ] {
+            catalog::add_tag(&ws, asset, tag).unwrap();
+        }
+        (dir, ws)
+    }
+
+    /// The rows a query asks for, the way the catalog answered before facets were looked up in SQL:
+    /// everything the scope holds, then each one asked the Rust questions in [`crate::facet`].
+    fn by_reading_every_row(ws: &Workspace, query: &Query) -> Vec<i64> {
+        let scope = Query {
+            engines: Vec::new(),
+            models: Vec::new(),
+            origin: None,
+            plays: None,
+            limit: None,
+            ..query.clone()
+        };
+        let mut rows: Vec<_> = catalog::assets(ws, &scope)
+            .unwrap()
+            .into_iter()
+            .filter(|asset| crate::facet::matches(asset, query))
+            .map(|asset| asset.id)
+            .collect();
+        if let Some(limit) = query.limit {
+            rows.truncate(limit as usize);
+        }
+        rows
+    }
+
+    fn queries() -> Vec<Query> {
+        use crate::model::{Origin, Plays};
+        let mut out = Vec::new();
+        for kind in [None, Some(AssetKind::Scene), Some(AssetKind::Tone)] {
+            let base = Query {
+                kind,
+                ..Default::default()
+            };
+            out.push(base.clone());
+            for engines in [
+                vec!["ZEN-Core"],
+                vec!["MODEL"],
+                vec!["SN-AP", "MODEL"],
+                vec!["nope"],
+            ] {
+                out.push(Query {
+                    engines: engines.iter().map(|e| e.to_string()).collect(),
+                    ..base.clone()
+                });
+            }
+            for models in [
+                vec!["ZEN-Core PR-A"],
+                vec!["MODEL JP8"],
+                vec!["SN-AP EXSN01", "MODEL JP8"],
+                vec!["MODEL #2"],
+            ] {
+                out.push(Query {
+                    models: models.iter().map(|m| m.to_string()).collect(),
+                    ..base.clone()
+                });
+            }
+            out.push(Query {
+                engines: vec!["MODEL".into()],
+                models: vec!["MODEL JP8".into()],
+                ..base.clone()
+            });
+            for origin in [Origin::Factory, Origin::User] {
+                out.push(Query {
+                    origin: Some(origin),
+                    ..base.clone()
+                });
+            }
+            for plays in [Plays::FactoryOnly, Plays::NeedsYours] {
+                out.push(Query {
+                    plays: Some(plays),
+                    ..base.clone()
+                });
+            }
+            out.push(Query {
+                search: "pad".into(),
+                engines: vec!["ZEN-Core".into()],
+                ..base.clone()
+            });
+            out.push(Query {
+                tags: vec!["keys".into()],
+                ..base.clone()
+            });
+            out.push(Query {
+                source_id: Some(1),
+                ..base.clone()
+            });
+            out.push(Query {
+                source_id: Some(2),
+                plays: Some(Plays::NeedsYours),
+                ..base.clone()
+            });
+            out.push(Query {
+                engines: vec!["ZEN-Core".into()],
+                limit: Some(25),
+                ..base.clone()
+            });
+        }
+        out
+    }
+
+    #[test]
+    fn narrowing_by_facet_in_sql_picks_the_rows_reading_every_one_does() {
+        let (_dir, ws) = varied_workspace();
+        for query in queries() {
+            let sql: Vec<i64> = catalog::assets(&ws, &query)
+                .unwrap()
+                .iter()
+                .map(|a| a.id)
+                .collect();
+            assert_eq!(sql, by_reading_every_row(&ws, &query), "{query:?}");
+            // The count above the list agrees with the list it counts.
+            let counted = catalog::counts(
+                &ws,
+                &Query {
+                    kind: None,
+                    limit: None,
+                    ..query.clone()
+                },
+            )
+            .unwrap();
+            let all_kinds = Query {
+                kind: None,
+                limit: None,
+                ..query.clone()
+            };
+            assert_eq!(
+                (counted.scenes + counted.tones) as usize,
+                by_reading_every_row(&ws, &all_kinds).len(),
+                "{query:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn counting_facets_in_sql_says_what_tallying_every_row_does() {
+        let (_dir, ws) = varied_workspace();
+        let shape = |f: &crate::model::Facets| {
+            [&f.engines, &f.models, &f.origins, &f.plays].map(|list| {
+                list.iter()
+                    .map(|x| (x.value.clone(), x.count))
+                    .collect::<Vec<_>>()
+            })
+        };
+        for query in queries() {
+            let lifted = Query {
+                engines: Vec::new(),
+                models: Vec::new(),
+                origin: None,
+                limit: None,
+                ..query.clone()
+            };
+            let ids = by_reading_every_row(&ws, &lifted);
+            let rows: Vec<_> = catalog::assets(&ws, &lifted)
+                .unwrap()
+                .into_iter()
+                .filter(|a| ids.contains(&a.id))
+                .collect();
+            let mut expected = crate::facet::tally(&rows, &[]);
+            if !query.engines.is_empty() {
+                let within: Vec<_> = by_reading_every_row(
+                    &ws,
+                    &Query {
+                        engines: query.engines.clone(),
+                        ..lifted.clone()
+                    },
+                );
+                let within_rows: Vec<_> = catalog::assets(&ws, &lifted)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|a| within.contains(&a.id))
+                    .collect();
+                expected.models = crate::facet::tally(&within_rows, &query.engines).models;
+            }
+            let got = catalog::facets(&ws, &query).unwrap();
+            assert_eq!(shape(&got), shape(&expected), "{query:?}");
+        }
+    }
+
+    #[test]
+    fn a_list_row_says_what_the_full_asset_does_about_its_row() {
+        let (_dir, ws) = varied_workspace();
+        let query = Query::default();
+        let full = catalog::assets(&ws, &query).unwrap();
+        let rows = catalog::rows(&ws, &query).unwrap();
+        assert_eq!(full.len(), rows.len());
+        for (asset, row) in full.iter().zip(&rows) {
+            assert_eq!(asset.id, row.id);
+            assert_eq!(asset.tags, row.tags);
+            assert_eq!(asset.sources.len(), row.sources.len());
+            // Tags and sources arrive by batch; each must be what a single lookup gives.
+            let one = catalog::asset(&ws, asset.id).unwrap();
+            assert_eq!(one.tags, asset.tags);
+            assert_eq!(
+                serde_json::to_value(&one.sources).unwrap(),
+                serde_json::to_value(&asset.sources).unwrap()
+            );
+            assert_eq!(
+                serde_json::to_value(&one.detail).unwrap(),
+                serde_json::to_value(&asset.detail).unwrap()
+            );
+        }
+        // A scene row keeps the zones that were set up, and the refs a person acts on.
+        let needs = rows.iter().find(|r| r.fantom_name == "Needs EXSN").unwrap();
+        let crate::model::RowDetail::Scene(scene) = &needs.detail else {
+            panic!("a scene row")
+        };
+        assert_eq!(
+            scene
+                .zones
+                .iter()
+                .map(|z| z.tone.as_str())
+                .collect::<Vec<_>>(),
+            ["Rhodes", "Pad"]
+        );
+        assert_eq!(scene.external_refs.len(), 1);
+        let blank = rows.iter().find(|r| r.fantom_name == "Blank").unwrap();
+        let crate::model::RowDetail::Scene(blank) = &blank.detail else {
+            panic!("a scene row")
+        };
+        assert!(blank.zones.is_empty());
+        // The list says no more than a list reads: no zone parameters, no requirements.
+        let json = serde_json::to_value(needs).unwrap();
+        assert!(json["detail"]["zones"][0].get("msb").is_none());
+        assert!(json["detail"].get("groups").is_none());
+    }
+
+    #[test]
+    fn an_older_catalog_gets_its_facet_index_on_open_and_keeps_it_current() {
+        let (dir, ws) = varied_workspace();
+        let before = catalog::facets(&ws, &Query::default()).unwrap();
+        // What an older build left behind: no index, no marker for it, no column.
+        ws.db()
+            .execute_batch(
+                "DROP TRIGGER assets_facets_stale;
+                 DROP INDEX assets_unindexed;
+                 DROP TABLE asset_facets;
+                 ALTER TABLE assets DROP COLUMN facets_ok;
+                 DELETE FROM meta WHERE key = 'facet_index';",
+            )
+            .unwrap();
+        drop(ws);
+
+        let ws = Workspace::open(dir.path()).unwrap();
+        let indexed: i64 = ws
+            .db()
+            .query_row(
+                "SELECT COUNT(DISTINCT asset_id) FROM asset_facets",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(indexed > 3000, "opening did not index: {indexed}");
+        let after = catalog::facets(&ws, &Query::default()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&before).unwrap(),
+            serde_json::to_value(&after).unwrap()
+        );
+
+        // An edit to what the index is derived from is picked up by the next read.
+        let narrow = Query {
+            kind: Some(AssetKind::Scene),
+            engines: vec!["MODEL".into()],
+            ..Default::default()
+        };
+        assert_eq!(catalog::assets(&ws, &narrow).unwrap().len(), 1);
+        ws.db()
+            .execute(
+                "UPDATE assets SET detail = json_set(detail, '$.engines', json('[\"MODEL\"]'))
+                  WHERE fantom_name = 'Plain'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(catalog::assets(&ws, &narrow).unwrap().len(), 2);
+        // A row inserted by anything else starts unindexed and is indexed by the read that needs it.
+        ws.db()
+            .execute(
+                "INSERT INTO assets (kind, identity_hash, fantom_name, imported_name, engine, created_at)
+                 VALUES ('tone', 'late', 'Zzlate', 'Zzlate', 'ZEN-Core', 0)",
+                [],
+            )
+            .unwrap();
+        let late = Query {
+            kind: Some(AssetKind::Tone),
+            engines: vec!["ZEN-Core".into()],
+            search: "Zzlate".into(),
+            ..Default::default()
+        };
+        assert_eq!(catalog::assets(&ws, &late).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_scenes_that_play_a_tone_come_back_named_in_one_call() {
+        let (_dir, ws) = varied_workspace();
+        let used = crate::links::use_counts(&ws).unwrap();
+        let Some((&tone, _)) = used.iter().next() else {
+            return;
+        };
+        let links = crate::links::scenes_using(&ws, tone).unwrap();
+        let named = catalog::used_in(&ws, tone, 12).unwrap();
+        let mut scenes: Vec<i64> = Vec::new();
+        for link in &links {
+            if !scenes.contains(&link.scene_id) {
+                scenes.push(link.scene_id);
+            }
+        }
+        assert_eq!(named.total, scenes.len());
+        assert_eq!(
+            named.scenes.iter().map(|s| s.id).collect::<Vec<_>>(),
+            scenes.iter().take(12).copied().collect::<Vec<_>>()
+        );
+        for scene in &named.scenes {
+            assert_eq!(
+                scene.name,
+                catalog::asset(&ws, scene.id).unwrap().fantom_name
+            );
+        }
+    }
 }

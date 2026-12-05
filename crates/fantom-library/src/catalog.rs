@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use fantom_core::expansions::{self, Family};
 use fantom_core::model::ToneType;
 use fantom_core::requirements::{ExpansionInventory, Holding};
-use rusqlite::{params, params_from_iter, Row};
+use rusqlite::{params, params_from_iter, Connection, Row};
 
 use crate::facet;
 use crate::model::*;
@@ -78,7 +78,35 @@ impl Filter {
         if !query.include_archived {
             f.wheres.push("a.archived_at IS NULL".into());
         }
+        // What the asset is or plays, looked up in `asset_facets` — see [`crate::facet`].
+        f.facet_in("engine", &query.engines);
+        f.facet_in("model", &query.models);
+        if let Some(origin) = query.origin {
+            f.push("a.origin", Box::new(origin.as_str().to_string()));
+        }
+        if let Some(plays) = query.plays {
+            f.facet_in("plays", &[facet::plays_label(plays).to_string()]);
+        }
         f
+    }
+
+    /// Keep assets with at least one of `values` under `facet`. Nothing is asked when none is given.
+    fn facet_in(&mut self, facet: &str, values: &[String]) {
+        if values.is_empty() {
+            return;
+        }
+        let first = self.binds.len() + 1;
+        let marks: Vec<String> = (first..first + values.len())
+            .map(|n| format!("?{n}"))
+            .collect();
+        self.wheres.push(format!(
+            "EXISTS (SELECT 1 FROM asset_facets af
+                      WHERE af.asset_id = a.id AND af.facet = '{facet}' AND af.value IN ({}))",
+            marks.join(", ")
+        ));
+        for value in values {
+            self.binds.push(Box::new(value.clone()));
+        }
     }
 
     fn push(&mut self, column: &str, value: Box<dyn rusqlite::ToSql>) {
@@ -105,9 +133,10 @@ pub struct KindCounts {
 }
 
 pub fn counts(ws: &Workspace, query: &Query) -> Result<KindCounts> {
-    // A facet is decided from the stored detail rather than in SQL, so when one is set the count
-    // has to come from the same rows the list does — see [`crate::facet`].
-    if query.narrows_by_facet() {
+    facet::index_pending(ws)?;
+    // What the inventory holds and which scenes play a tone are decided in Rust, so when one is
+    // set the count has to come from the same rows the list does.
+    if query.trims_after_select() {
         let mut out = KindCounts::default();
         for asset in select(
             ws,
@@ -151,11 +180,31 @@ pub fn counts(ws: &Workspace, query: &Query) -> Result<KindCounts> {
 /// Assets matching `query`, with their tags and sources.
 pub fn assets(ws: &Workspace, query: &Query) -> Result<Vec<Asset>> {
     let mut out = select(ws, query)?;
-    for asset in &mut out {
-        asset.tags = tags_of(ws, asset.id)?;
-        asset.sources = sources_of(ws, asset.id)?;
-    }
+    attach(ws, &mut out)?;
     Ok(out)
+}
+
+/// The same rows as [`assets`], reduced to what a list shows. See [`AssetRow`].
+pub fn rows(ws: &Workspace, query: &Query) -> Result<Vec<AssetRow>> {
+    let mut out = select(ws, query)?;
+    attach(ws, &mut out)?;
+    Ok(out.into_iter().map(AssetRow::from).collect())
+}
+
+/// Tags and sources for all of `assets` in two queries, not two per row.
+fn attach(ws: &Workspace, assets: &mut [Asset]) -> Result<()> {
+    if assets.is_empty() {
+        return Ok(());
+    }
+    let ids = serde_json::to_string(&assets.iter().map(|a| a.id).collect::<Vec<_>>())
+        .unwrap_or_else(|_| "[]".into());
+    let mut tags = tags_of(ws.db(), &ids)?;
+    let mut sources = sources_of(ws.db(), &ids)?;
+    for asset in assets {
+        asset.tags = tags.remove(&asset.id).unwrap_or_default();
+        asset.sources = sources.remove(&asset.id).unwrap_or_default();
+    }
+    Ok(())
 }
 
 /// What the current scope offers to narrow by, and how much of it each value accounts for.
@@ -167,6 +216,7 @@ pub fn assets(ws: &Workspace, query: &Query) -> Result<Vec<Asset>> {
 /// which banks are on offer and what each one counts. Every other facet stays lifted, and with no
 /// type chosen the bank list is the whole scope's.
 pub fn facets(ws: &Workspace, query: &Query) -> Result<Facets> {
+    facet::index_pending(ws)?;
     let lifted = Query {
         engines: Vec::new(),
         models: Vec::new(),
@@ -175,7 +225,11 @@ pub fn facets(ws: &Workspace, query: &Query) -> Result<Facets> {
         limit: None,
         ..query.clone()
     };
-    let mut facets = facet::tally(&select(ws, &lifted)?, &[]);
+    // A tone filter by use is the one thing SQL cannot answer, so that scope is tallied from rows.
+    if lifted.trims_after_select() {
+        return facets_from_rows(ws, query, &lifted);
+    }
+    let mut facets = tally(ws.db(), &lifted, &[])?;
     if !query.engines.is_empty() {
         let within_engine = Query {
             engines: query.engines.clone(),
@@ -183,14 +237,93 @@ pub fn facets(ws: &Workspace, query: &Query) -> Result<Facets> {
         };
         // The rows a chosen type leaves, and of their banks only the ones that type reaches: a
         // scene of mixed types still names the banks its other zones point at.
+        facets.models = tally(ws.db(), &within_engine, &query.engines)?.models;
+    }
+    Ok(facets)
+}
+
+/// [`facets`] by reading every row in scope, for the scopes SQL cannot count.
+fn facets_from_rows(ws: &Workspace, query: &Query, lifted: &Query) -> Result<Facets> {
+    let mut facets = facet::tally(&select(ws, lifted)?, &[]);
+    if !query.engines.is_empty() {
+        let within_engine = Query {
+            engines: query.engines.clone(),
+            ..lifted.clone()
+        };
         facets.models = facet::tally(&select(ws, &within_engine)?, &query.engines).models;
     }
     Ok(facets)
 }
 
+/// What [`facet::tally`] would say of the assets `scope` selects, counted in SQL.
+fn tally(db: &Connection, scope: &Query, banks_within: &[String]) -> Result<Facets> {
+    let filter = Filter::build(scope, true);
+    let mut ids = String::from("SELECT DISTINCT a.id FROM assets a");
+    filter.apply(&mut ids);
+    let binds: Vec<&dyn rusqlite::ToSql> = filter.binds.iter().map(|b| b.as_ref()).collect();
+
+    let count = |facet: &str, extra: &str, more: &[&dyn rusqlite::ToSql]| -> Result<Vec<Facet>> {
+        let mut stmt = db.prepare(&format!(
+            "SELECT af.value, COUNT(*) FROM asset_facets af
+              WHERE af.facet = '{facet}' AND af.asset_id IN ({ids}){extra}
+              GROUP BY af.value ORDER BY COUNT(*) DESC, af.value"
+        ))?;
+        let all: Vec<&dyn rusqlite::ToSql> = binds.iter().chain(more).copied().collect();
+        let rows = stmt.query_map(all.as_slice(), |row| {
+            Ok(Facet {
+                value: row.get(0)?,
+                count: row.get::<_, i64>(1)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    };
+
+    // A bank belongs to a type by the name's own prefix — see [`facet`].
+    let first = binds.len() + 1;
+    let within: Vec<String> = banks_within.to_vec();
+    let prefix: Vec<String> = (first..first + within.len())
+        .map(|n| format!("substr(af.value, 1, length(?{n}) + 1) = ?{n} || ' '"))
+        .collect();
+    let extra = if prefix.is_empty() {
+        String::new()
+    } else {
+        format!(" AND ({})", prefix.join(" OR "))
+    };
+    let more: Vec<&dyn rusqlite::ToSql> =
+        within.iter().map(|w| w as &dyn rusqlite::ToSql).collect();
+
+    // Origins come off the asset itself, read as [`Origin`] reads them.
+    let mut origins: Vec<Facet> = Vec::new();
+    {
+        let mut stmt = db.prepare(&format!(
+            "SELECT a.origin, COUNT(*) FROM assets a WHERE a.id IN ({ids}) GROUP BY a.origin"
+        ))?;
+        let rows = stmt.query_map(binds.as_slice(), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (origin, n) = row?;
+            let value = Origin::parse(&origin).as_str().to_string();
+            match origins.iter_mut().find(|f| f.value == value) {
+                Some(f) => f.count += n,
+                None => origins.push(Facet { value, count: n }),
+            }
+        }
+        origins.sort_by(|a, b| b.count.cmp(&a.count).then(a.value.cmp(&b.value)));
+    }
+
+    Ok(Facets {
+        engines: count("engine", "", &[])?,
+        models: count("model", &extra, &more)?,
+        origins,
+        plays: count("plays", "", &[])?,
+    })
+}
+
 /// The rows themselves, without the per-asset tag and source queries. Facets are applied here, so
 /// nothing downstream can see a row the query excluded.
 fn select(ws: &Workspace, query: &Query) -> Result<Vec<Asset>> {
+    facet::index_pending(ws)?;
     let filter = Filter::build(query, true);
     let mut sql = String::from(
         "SELECT DISTINCT a.id, a.kind, a.fantom_name, a.imported_name, a.note, a.memo,
@@ -199,8 +332,9 @@ fn select(ws: &Workspace, query: &Query) -> Result<Vec<Asset>> {
     );
     filter.apply(&mut sql);
     sql.push_str(" ORDER BY a.fantom_name COLLATE NOCASE, a.id");
-    // A facet trims rows after SQL has chosen them, so the limit has to wait for it.
-    let narrowing = query.narrows_by_facet();
+    // What the inventory or the scenes decide trims rows after SQL has chosen them, so the limit has
+    // to wait for it.
+    let narrowing = query.trims_after_select();
     if let (Some(limit), false) = (query.limit, narrowing) {
         sql.push_str(&format!(" LIMIT {}", limit.max(0)));
     }
@@ -214,7 +348,6 @@ fn select(ws: &Workspace, query: &Query) -> Result<Vec<Asset>> {
 
     let mut out = rows.collect::<rusqlite::Result<Vec<Asset>>>()?;
     if narrowing {
-        out.retain(|asset| facet::matches(asset, query));
         if query.hide_uninstalled_expansions {
             let held = expansion_inventory(ws)?;
             out.retain(|asset| !facet::needs_uninstalled_expansion(asset, &held));
@@ -295,8 +428,9 @@ pub fn asset(ws: &Workspace, id: i64) -> Result<Asset> {
             rusqlite::Error::QueryReturnedNoRows => Error::NotFound { kind: "asset", id },
             other => other.into(),
         })?;
-    asset.tags = tags_of(ws, id)?;
-    asset.sources = sources_of(ws, id)?;
+    let ids = format!("[{id}]");
+    asset.tags = tags_of(db, &ids)?.remove(&id).unwrap_or_default();
+    asset.sources = sources_of(db, &ids)?.remove(&id).unwrap_or_default();
     Ok(asset)
 }
 
@@ -319,7 +453,7 @@ fn split_factory_refs(detail: AssetDetail) -> AssetDetail {
     AssetDetail::Scene(scene)
 }
 
-fn row_to_asset(row: &Row<'_>) -> Asset {
+pub(crate) fn row_to_asset(row: &Row<'_>) -> Asset {
     let kind = row
         .get::<_, String>(1)
         .ok()
@@ -360,38 +494,81 @@ fn row_to_asset(row: &Row<'_>) -> Asset {
     }
 }
 
-fn sources_of(ws: &Workspace, asset_id: i64) -> Result<Vec<AssetSource>> {
-    let db = ws.db();
-    let mut stmt = db.prepare(
-        "SELECT s.id, s.name, f.id, f.file_name, o.slot, o.area, o.name_at_import
+/// Where each of `ids` was seen, in import order. `ids` is a JSON array, so any number of assets
+/// takes one statement.
+fn sources_of(db: &Connection, ids: &str) -> Result<HashMap<i64, Vec<AssetSource>>> {
+    let mut stmt = db.prepare_cached(
+        "SELECT o.asset_id, s.id, s.name, f.id, f.file_name, o.slot, o.area, o.name_at_import
            FROM occurrences o
            JOIN files f ON f.id = o.file_id
            JOIN sources s ON s.id = f.source_id
-          WHERE o.asset_id = ?1
+          WHERE o.asset_id IN (SELECT value FROM json_each(?1))
           ORDER BY s.imported_at, f.file_name, o.slot",
     )?;
-    let rows = stmt.query_map([asset_id], |row| {
-        Ok(AssetSource {
-            source_id: row.get(0)?,
-            source_name: row.get(1)?,
-            file_id: row.get(2)?,
-            file_name: row.get(3)?,
-            slot: row.get(4)?,
-            area: row.get(5)?,
-            name_at_import: row.get(6)?,
-        })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut rows = stmt.query([ids])?;
+    let mut out: HashMap<i64, Vec<AssetSource>> = HashMap::new();
+    while let Some(row) = rows.next()? {
+        out.entry(row.get(0)?).or_default().push(AssetSource {
+            source_id: row.get(1)?,
+            source_name: row.get(2)?,
+            file_id: row.get(3)?,
+            file_name: row.get(4)?,
+            slot: row.get(5)?,
+            area: row.get(6)?,
+            name_at_import: row.get(7)?,
+        });
+    }
+    Ok(out)
 }
 
-fn tags_of(ws: &Workspace, asset_id: i64) -> Result<Vec<String>> {
-    let db = ws.db();
-    let mut stmt = db.prepare(
-        "SELECT t.name FROM tags t JOIN asset_tags at ON at.tag_id = t.id
-          WHERE at.asset_id = ?1 ORDER BY t.name COLLATE NOCASE",
+/// The tags of each of `ids`, by name. `ids` is a JSON array, as for [`sources_of`].
+fn tags_of(db: &Connection, ids: &str) -> Result<HashMap<i64, Vec<String>>> {
+    let mut stmt = db.prepare_cached(
+        "SELECT at.asset_id, t.name FROM tags t JOIN asset_tags at ON at.tag_id = t.id
+          WHERE at.asset_id IN (SELECT value FROM json_each(?1))
+          ORDER BY t.name COLLATE NOCASE",
     )?;
-    let rows = stmt.query_map([asset_id], |row| row.get(0))?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut rows = stmt.query([ids])?;
+    let mut out: HashMap<i64, Vec<String>> = HashMap::new();
+    while let Some(row) = rows.next()? {
+        out.entry(row.get(0)?).or_default().push(row.get(1)?);
+    }
+    Ok(out)
+}
+
+/// The scenes that play a tone, named, with the zones that do. `limit` bounds how many are listed;
+/// `total` counts them all.
+pub fn used_in(ws: &Workspace, tone_id: i64, limit: usize) -> Result<UsedIn> {
+    let mut order: Vec<(i64, Vec<u8>)> = Vec::new();
+    for link in crate::links::scenes_using(ws, tone_id)? {
+        match order.iter_mut().find(|(id, _)| *id == link.scene_id) {
+            Some((_, zones)) => zones.push(link.zone),
+            None => order.push((link.scene_id, vec![link.zone])),
+        }
+    }
+    let total = order.len();
+    order.truncate(limit);
+    let ids = serde_json::to_string(&order.iter().map(|(id, _)| *id).collect::<Vec<_>>())
+        .unwrap_or_else(|_| "[]".into());
+    let mut stmt = ws.db().prepare_cached(
+        "SELECT id, fantom_name FROM assets WHERE id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let names: HashMap<i64, String> = stmt
+        .query_map([ids], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(UsedIn {
+        total,
+        scenes: order
+            .into_iter()
+            .filter_map(|(id, zones)| {
+                names.get(&id).map(|name| UsedInScene {
+                    id,
+                    name: name.clone(),
+                    zones,
+                })
+            })
+            .collect(),
+    })
 }
 
 /// Every source group, newest import first.
