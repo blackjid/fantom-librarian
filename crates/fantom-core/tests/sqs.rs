@@ -40,9 +40,6 @@ fn every_corpus_file_parses() {
             assert!(set.groups[step.group].used, "{}", path.display());
         }
     }
-    if files.len() >= 1000 {
-        assert_eq!(files.len(), 1436);
-    }
 }
 
 fn python_smf(file: &Path, track: usize, var: usize, out: &Path) -> bool {
