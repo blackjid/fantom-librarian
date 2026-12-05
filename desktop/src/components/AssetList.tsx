@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Search } from "lucide-react";
-import type { Asset, LoadState } from "@/lib/api";
+import type { Asset, LoadState, Song } from "@/lib/api";
+import { neededCodes } from "@/components/ZoneColumn";
 import { matchNote } from "@/lib/needs";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
@@ -87,6 +88,9 @@ export function AssetList({
   label,
   empty,
   banner,
+  songs = [],
+  currentId,
+  ring,
 }: {
   assets: Asset[];
   loading: boolean;
@@ -114,6 +118,12 @@ export function AssetList({
   empty?: { title: string; description?: string };
   /** Under the search field: a source menu, or the picker's chips. */
   banner?: React.ReactNode;
+  /** Songs, so a row that matched through one can say so. */
+  songs?: Song[];
+  /** A row to mark as the one in play. */
+  currentId?: number | null;
+  /** Ring the list while it has focus, for a list that has no column frame around it. */
+  ring?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const filtered = Boolean(search) || Boolean(narrowed);
@@ -224,6 +234,7 @@ export function AssetList({
         aria-busy={loading}
         className={cn(
           "scroll-region flex-1 transition-opacity",
+          ring && "focus-within:ring-2 focus-within:ring-ring/60 focus-within:ring-inset",
           loading && assets.length > 0 && "opacity-60",
         )}
       >
@@ -288,7 +299,8 @@ export function AssetList({
                   offset={item.start}
                   asset={asset}
                   selected={asset.id === selectedId}
-                  matched={matchNote(asset, search, [])}
+                  current={asset.id === currentId}
+                  matched={matchNote(asset, search, songs)}
                   onSelect={() => {
                     // Focus belongs to the list, not the row: one focus ring, and the arrows
                     // keep working after a click.
@@ -312,6 +324,7 @@ function Row({
   offset,
   asset,
   selected,
+  current,
   matched,
   onSelect,
 }: {
@@ -321,11 +334,14 @@ function Row({
   offset: number;
   asset: Asset;
   selected: boolean;
+  current: boolean;
   /** Why the row matched the search when its name did not. */
   matched: string;
   onSelect: () => void;
 }) {
   // A scene says what it plays; a tone says what it runs on. The rest is a column away.
+  const codes = asset.detail.kind === "scene" ? neededCodes(asset.detail) : [];
+  const needs = codes.length > 1 ? `${codes[0]} +${codes.length - 1}` : (codes[0] ?? "");
   const summary = matched || (asset.detail.kind === "scene" ? zoneSummary(asset) : toneSummary(asset));
 
   return (
@@ -346,12 +362,23 @@ function Row({
           // Selection is a fill; the rail beside it appears only while this column has focus.
           "flex w-full flex-col rounded-md px-2.5 py-1 text-left transition-colors outline-none",
           selected
-            ? "bg-accent group-data-[focused=true]/col:shadow-[inset_2px_0_0_var(--primary)]"
+            ? "bg-accent shadow-[inset_2px_0_0_var(--muted-foreground)] group-data-[focused=true]/col:shadow-[inset_2px_0_0_var(--primary)]"
             : "hover:bg-accent/50",
           asset.archived_at && "opacity-50",
         )}
       >
-        <span className="truncate text-sm font-medium text-foreground">{asset.fantom_name}</span>
+        <span className="flex items-baseline gap-2">
+          <span className="truncate text-sm font-medium text-foreground">{asset.fantom_name}</span>
+          {current && <span className="ml-auto shrink-0 text-xs text-tone">current</span>}
+          {needs && (
+            <span
+              className="ml-auto shrink-0 text-xs text-amber-500"
+              title={`Needs expansion: ${needs}`}
+            >
+              ⚠ {needs}
+            </span>
+          )}
+        </span>
         {summary && <span className="truncate text-xs text-muted-foreground">{summary}</span>}
       </button>
     </li>

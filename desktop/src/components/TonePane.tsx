@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight, Check, Copy, Search } from "lucide-react";
 import { api, type Asset, type ZoneDetail, type ZoneLink } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { zoneAddress } from "@/components/ZoneColumn";
+import { neededCodes, zoneAddress } from "@/components/ZoneColumn";
 import { note, pan, plural, range, signed } from "@/lib/format";
 
 const SHOWN_SCENES = 12;
@@ -138,6 +138,7 @@ export function TonePane({
         t.address.lsb === zone.lsb &&
         t.address.pc === zone.pc,
     );
+  const needs = scene.detail.kind === "scene" && neededCodes(scene.detail).includes(zone.bank);
   const probable = link?.confidence === "probable";
   // Until the link has loaded, the zone's own name is the best there is.
   const unresolved = link !== undefined && toneId === null;
@@ -207,6 +208,9 @@ export function TonePane({
                 <p className="min-h-4 text-xs text-muted-foreground">
                   {tone ? toneLine(tone) : `${zone.engine} · ${zone.bank}`}
                 </p>
+                {needs && (
+                  <p className="text-xs text-amber-500">⚠ Needs expansion {zone.bank}</p>
+                )}
                 {probable && (
                   <p className="text-xs text-muted-foreground">
                     Matched by name; it may not be the tone this zone plays.
