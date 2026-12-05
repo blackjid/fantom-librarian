@@ -191,6 +191,14 @@ export function AssetList({
     let next: number;
     if (step !== undefined) {
       next = index < 0 ? (step > 0 ? 0 : assets.length - 1) : index + step;
+    } else if (event.key === "Enter" || event.key === "ArrowRight") {
+      // On into the detail pane: a scene's zones, when it has them.
+      const zone = document.querySelector<HTMLElement>("[data-zone-row][tabindex='0']");
+      if (zone) {
+        event.preventDefault();
+        zone.focus();
+      }
+      return;
     } else if (event.key === "Home") {
       next = 0;
     } else if (event.key === "End") {

@@ -445,7 +445,11 @@ export type MenuAction =
   | "close-library"
   | "import"
   | "reveal-library"
-  | "find";
+  | "find"
+  | "view-library"
+  | "view-explorer"
+  | "view-songs"
+  | "view-expansions";
 
 /**
  * Run `handler` when a menu item is chosen.

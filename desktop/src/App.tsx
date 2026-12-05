@@ -42,7 +42,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { fileLabel, plural } from "@/lib/format";
 import { infoOf } from "@/lib/needs";
-import { isTyping, shortcutFree } from "@/lib/keys";
+import { isTyping, overlayOpen, shortcutFree } from "@/lib/keys";
 
 /** The two views that browse the catalog, each with its own filters and selection. */
 type Mode = "library" | "explorer";
@@ -163,6 +163,8 @@ export default function App() {
     [mode],
 );
   const [selectedSong, setSelectedSong] = useState<number | null>(null);
+  /** Where focus lands on entering Songs: the search field, or the row Back returns to. */
+  const [songsFocus, setSongsFocus] = useState<"search" | "row">("search");
 
   const searchRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(false);
@@ -220,8 +222,7 @@ export default function App() {
           break;
         case "find":
           if (view === "songs" || view === "expansions") setView(lastBrowse);
-          searchRef.current?.focus();
-          searchRef.current?.select();
+          ask("search");
           break;
       }
     });
@@ -460,6 +461,7 @@ export default function App() {
   /** Move to a place from the sidebar: a fresh start, so the way back is cleared. */
   const go = (next: View) => {
     setNotice(null);
+    setSongsFocus("search");
     setView(next);
     setTrail([]);
     setFocusZone(null);
@@ -568,6 +570,7 @@ export default function App() {
     setNotice(null);
     setTrail((current) => current.slice(0, -1));
     setAllFilters(step.filters);
+    setSongsFocus("row");
     setView(step.view);
     if (step.view === "library" || step.view === "explorer") {
       setLastBrowse(step.view);
@@ -581,8 +584,63 @@ export default function App() {
     }
     setFocusZone(step.zone ?? null);
     setFocusCode(null);
-    if (step.view === "library" || step.view === "explorer") ask("list");
+    // A zone link takes focus when Back lands on the zone it left from; otherwise the list does.
+    if ((step.view === "library" || step.view === "explorer") && !step.zone) ask("list");
   };
+
+  const VIEW_KEYS: View[] = ["library", "explorer", "songs", "expansions"];
+  /** Go to the search field, leaving a view that has none. */
+  const find = () => {
+    if (view === "songs") {
+      const field = document.querySelector<HTMLInputElement>("input[aria-label='Search songs']");
+      if (field) {
+        field.focus();
+        field.select();
+        return;
+      }
+    }
+    if (view === "songs" || view === "expansions") setView(lastBrowse);
+    ask("search");
+  };
+
+  // Global keys: / and ⌘F find, ⌘1–4 switch views. None fires in a text field or behind a popup.
+  // The menu carries the same accelerators, so these reach the same functions.
+  const shortcuts = useRef({ go, find });
+  shortcuts.current = { go, find };
+  useEffect(() => {
+    if (!workspace) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!shortcutFree(event)) return;
+      const typing = isTyping(event.target);
+      const command = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
+      if (command && event.key.toLowerCase() === "f" && (!typing || event.target === searchRef.current)) {
+        event.preventDefault();
+        shortcuts.current.find();
+      } else if (event.key === "/" && !command && !event.altKey && !typing) {
+        event.preventDefault();
+        shortcuts.current.find();
+      } else if (command && !typing && ["1", "2", "3", "4"].includes(event.key)) {
+        event.preventDefault();
+        shortcuts.current.go(VIEW_KEYS[Number(event.key) - 1]!);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    const unlisten = onMenu((action) => {
+      if (overlayOpen()) return;
+      if (action.startsWith("view-")) {
+        shortcuts.current.go(action.slice(5) as View);
+      }
+    });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      void unlisten.then((off) => off());
+    };
+  }, [workspace?.path]);
+
+  // The list holds focus when a library opens, so the keyboard works from the first moment.
+  useEffect(() => {
+    if (workspace) ask("list");
+  }, [workspace?.path]);
 
   // Back from the keyboard: ⌘[ anywhere, Alt+← and Backspace when no text field owns the key.
   const backRef = useRef(back);
@@ -769,6 +827,7 @@ export default function App() {
             songs={songs}
             selectedId={selectedSong}
             onSelect={setSelectedSong}
+            focusOn={songsFocus}
             onBack={trail.length > 0 ? () => void back() : undefined}
             backLabel={trail[trail.length - 1]?.label}
             onChanged={reloadSidebar}
@@ -865,6 +924,7 @@ export default function App() {
               }}
               min={LIST.min}
               max={LIST.max}
+              tabbable={false}
               className="my-2"
             />
 

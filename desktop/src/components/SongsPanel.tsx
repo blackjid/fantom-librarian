@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Music4, Plus, Search, Trash2, Unlink } from "lucide-react";
 import { api, message, type Asset, type LoadInfo, type Song } from "@/lib/api";
 import { LOAD_MARK, zoneSummary } from "@/components/AssetList";
@@ -45,10 +45,13 @@ export function SongsPanel({
   onOpenScene,
   onBack,
   backLabel,
+  focusOn,
 }: {
   songs: Song[];
   selectedId: number | null;
   onSelect: (id: number | null) => void;
+  /** Where focus lands on arrival: the search field, or the selected song's row. */
+  focusOn: "search" | "row";
   onBack?: () => void;
   backLabel?: string;
   onChanged: () => void;
@@ -62,6 +65,14 @@ export function SongsPanel({
   const [search, setSearch] = useState("");
   const [noScene, setNoScene] = useState(false);
   const selected = songs.find((song) => song.id === selectedId) ?? null;
+  // Arriving puts focus somewhere useful rather than leaving it on the page.
+  useEffect(() => {
+    const row =
+      document.querySelector<HTMLElement>(`[data-song-row="${selectedId}"]`) ??
+      document.querySelector<HTMLElement>("[data-song-row]");
+    const field = document.querySelector<HTMLElement>("input[aria-label='Search songs']");
+    (focusOn === "row" ? (row ?? field) : (field ?? row))?.focus();
+  }, []);
   const sceneLinks = (song: Song) => song.links.filter((l) => l.asset_kind === "scene");
   const q = search.trim().toLowerCase();
   const shown = songs.filter(
@@ -133,7 +144,18 @@ export function SongsPanel({
               a song before a scene does.
             </p>
           ) : (
-            <ul className="p-1.5">
+            <ul
+              className="p-1.5"
+              onKeyDown={(event) => {
+                const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+                if (move === undefined) return;
+                const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-song-row]")];
+                const at = rows.findIndex((row) => row === document.activeElement);
+                if (at < 0) return;
+                event.preventDefault();
+                rows[Math.min(Math.max(at + move, 0), rows.length - 1)]?.focus();
+              }}
+            >
               {shown.map((song) => {
                 const worst = worstLoad(sceneLinks(song).map((l) => infoOf(loadInfo, l.asset_id).state));
                 const mark = worst ? LOAD_MARK[worst] : null;
@@ -141,6 +163,7 @@ export function SongsPanel({
                 <li key={song.id}>
                   <button
                     type="button"
+                    data-song-row={song.id}
                     onClick={() => {
                       setCreating(false);
                       onSelect(song.id);
@@ -310,6 +333,16 @@ function SongDetail({
 }) {
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Which unlink button had focus when it was pressed, so focus stays near after the row goes. */
+  const unlinked = useRef<number | null>(null);
+  useEffect(() => {
+    const at = unlinked.current;
+    if (at === null) return;
+    unlinked.current = null;
+    const buttons = document.querySelectorAll<HTMLElement>("[data-unlink]");
+    (buttons[Math.min(at, buttons.length - 1)] ??
+      document.querySelector<HTMLElement>("input[aria-label='Link a scene or tone']"))?.focus();
+  }, [song.links.length]);
 
   /** Every mutation here reports: a swallowed rejection looks exactly like a change that worked. */
   async function run(action: () => Promise<unknown>, after: () => void) {
@@ -429,9 +462,12 @@ function SongDetail({
                     variant="ghost"
                     className="ml-auto shrink-0"
                     aria-label={`Unlink ${link.asset_name}`}
-                    onClick={() =>
-                      void run(() => api.unlinkSong(song.id, link.asset_id), onChanged)
-                    }
+                    data-unlink
+                    onClick={(event) => {
+                      const all = [...document.querySelectorAll("[data-unlink]")];
+                      unlinked.current = all.indexOf(event.currentTarget);
+                      void run(() => api.unlinkSong(song.id, link.asset_id), onChanged);
+                    }}
                   >
                     <Unlink />
                   </Button>
