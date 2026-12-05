@@ -79,6 +79,7 @@ export function AssetList({
   songs = [],
   currentId,
   keepB,
+  summarize,
 }: {
   assets: Asset[];
   loading: boolean;
@@ -112,6 +113,8 @@ export function AssetList({
   currentId?: number | null;
   /** B is a shortcut here (browse similar tones), so it does not start a search. */
   keepB?: boolean;
+  /** Replaces a row's second line, for a caller whose filters already say part of it. */
+  summarize?: (asset: Asset) => string;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const filtered = Boolean(search) || Boolean(narrowed);
@@ -229,12 +232,20 @@ export function AssetList({
         ) : assets.length === 0 ? (
           <div className="flex flex-col items-start gap-2 px-3 py-4 text-xs text-muted-foreground">
             <p>
-              <span className="text-foreground">
-                {empty?.title ?? (search ? `No results for “${search}”` : "Nothing here")}
-              </span>
-              {" — "}
-              {empty?.description ??
-                (filtered ? "Nothing matches." : "Import a pack or a backup to fill your library.")}
+              {empty ? (
+                <>
+                  <span className="text-foreground">{empty.title}</span>
+                  {empty.description && ` — ${empty.description}`}
+                </>
+              ) : search ? (
+                <span className="text-foreground">Nothing matches “{search}”.</span>
+              ) : filtered ? (
+                <span className="text-foreground">Nothing matches.</span>
+              ) : (
+                <>
+                  <span className="text-foreground">Nothing here</span> — Import a pack or a backup to fill your library.
+                </>
+              )}
             </p>
             {/* An empty result the user cannot leave is a dead end: the way out goes with it. */}
             {filtered && (
@@ -277,6 +288,7 @@ export function AssetList({
                   selected={asset.id === selectedId}
                   current={asset.id === currentId}
                   matched={matchNote(asset, search, songs)}
+                  summarize={summarize}
                   onSelect={() => {
                     // Focus belongs to the list, not the row: one focus ring, and the arrows
                     // keep working after a click.
@@ -302,6 +314,7 @@ function Row({
   selected,
   current,
   matched,
+  summarize,
   onSelect,
 }: {
   /** The virtualizer measures each row, so rows may be any height. */
@@ -313,12 +326,14 @@ function Row({
   current: boolean;
   /** Why the row matched the search when its name did not. */
   matched: string;
+  summarize?: (asset: Asset) => string;
   onSelect: () => void;
 }) {
   // A scene says what it plays; a tone says what it runs on. The rest is a column away.
   const codes = asset.detail.kind === "scene" ? neededCodes(asset.detail) : [];
   const needs = codes.length > 1 ? `${codes[0]} +${codes.length - 1}` : (codes[0] ?? "");
-  const summary = matched || (asset.detail.kind === "scene" ? zoneSummary(asset) : toneSummary(asset));
+  const summary =
+    matched || (summarize ? summarize(asset) : asset.detail.kind === "scene" ? zoneSummary(asset) : toneSummary(asset));
 
   return (
     <li
@@ -344,7 +359,7 @@ function Row({
         <span className="flex items-center gap-2">
           <span className="truncate text-[13px] leading-4">{asset.fantom_name}</span>
           {current && (
-            <span className="ml-auto shrink-0 font-mono text-[11px] text-tone sel-warn">current</span>
+            <span className="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground sel-muted">current</span>
           )}
           {needs && (
             <span
