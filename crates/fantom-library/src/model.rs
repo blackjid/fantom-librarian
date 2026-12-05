@@ -336,6 +336,9 @@ pub struct Query {
     /// Omit scenes and tones that need a bundled expansion not installed on this instrument.
     #[serde(default)]
     pub hide_uninstalled_expansions: bool,
+    /// Keep only tones no scene plays, or only those some scene does. Scenes are never narrowed.
+    #[serde(default)]
+    pub used_by: Option<UsedBy>,
 }
 
 impl Query {
@@ -347,6 +350,7 @@ impl Query {
             || self.origin.is_some()
             || self.plays.is_some()
             || self.hide_uninstalled_expansions
+            || self.used_by.is_some()
     }
 }
 
@@ -376,6 +380,17 @@ impl Origin {
     }
 }
 
+/// Whether a scene plays a tone, as [`crate::links`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UsedBy {
+    Any,
+    /// No scene plays it.
+    Unused,
+    /// At least one scene does.
+    Used,
+}
+
 /// What an asset asks of the instrument it is loaded onto.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -384,6 +399,18 @@ pub enum Plays {
     FactoryOnly,
     /// Needs something of the user's, or an expansion that has to be installed.
     NeedsYours,
+}
+
+/// Whether an asset sounds on the instrument as it stands, by what its expansions are doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LoadState {
+    /// Every expansion it needs is loaded, or it needs none.
+    Plays,
+    /// It needs expansions the player owns but has not loaded.
+    Loadable,
+    /// It needs an expansion the player has not bought.
+    Missing,
 }
 
 /// One value a facet can take, and how many assets in scope take it.

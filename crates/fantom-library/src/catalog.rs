@@ -56,7 +56,13 @@ impl Filter {
             let n = f.binds.len() + 1;
             f.wheres.push(format!(
                 "(a.fantom_name LIKE ?{n} ESCAPE '\\' OR a.imported_name LIKE ?{n} ESCAPE '\\'
-                  OR a.note LIKE ?{n} ESCAPE '\\' OR a.memo LIKE ?{n} ESCAPE '\\')"
+                  OR a.note LIKE ?{n} ESCAPE '\\' OR a.memo LIKE ?{n} ESCAPE '\\'
+                  OR EXISTS (SELECT 1 FROM song_assets sa2 JOIN songs s2 ON s2.id = sa2.song_id
+                              WHERE sa2.asset_id = a.id
+                                AND (s2.title LIKE ?{n} ESCAPE '\\' OR s2.artist LIKE ?{n} ESCAPE '\\'))
+                  OR EXISTS (SELECT 1 FROM json_each(a.detail, '$.zones') z
+                              WHERE json_extract(z.value, '$.state') != 'unused'
+                                AND json_extract(z.value, '$.tone') LIKE ?{n} ESCAPE '\\'))"
             ));
             f.binds.push(Box::new(format!("%{}%", escape_like(search))));
         }
@@ -156,8 +162,12 @@ pub fn assets(ws: &Workspace, query: &Query) -> Result<Vec<Asset>> {
 ///
 /// Counted over the scope with the facets themselves lifted, so choosing one never hides the
 /// others — a filter the user cannot see their way out of is a dead end.
+///
+/// Banks are the exception: the instrument reaches a bank through a type, so a chosen type narrows
+/// which banks are on offer and what each one counts. Every other facet stays lifted, and with no
+/// type chosen the bank list is the whole scope's.
 pub fn facets(ws: &Workspace, query: &Query) -> Result<Facets> {
-    let scope = Query {
+    let lifted = Query {
         engines: Vec::new(),
         models: Vec::new(),
         origin: None,
@@ -165,7 +175,17 @@ pub fn facets(ws: &Workspace, query: &Query) -> Result<Facets> {
         limit: None,
         ..query.clone()
     };
-    Ok(facet::tally(&select(ws, &scope)?))
+    let mut facets = facet::tally(&select(ws, &lifted)?, &[]);
+    if !query.engines.is_empty() {
+        let within_engine = Query {
+            engines: query.engines.clone(),
+            ..lifted
+        };
+        // The rows a chosen type leaves, and of their banks only the ones that type reaches: a
+        // scene of mixed types still names the banks its other zones point at.
+        facets.models = facet::tally(&select(ws, &within_engine)?, &query.engines).models;
+    }
+    Ok(facets)
 }
 
 /// The rows themselves, without the per-asset tag and source queries. Facets are applied here, so
@@ -199,11 +219,34 @@ fn select(ws: &Workspace, query: &Query) -> Result<Vec<Asset>> {
             let held = expansion_inventory(ws)?;
             out.retain(|asset| !facet::needs_uninstalled_expansion(asset, &held));
         }
+        if let Some(wanted) = query.used_by.filter(|wanted| *wanted != UsedBy::Any) {
+            let used = crate::links::use_counts(ws)?;
+            out.retain(|asset| {
+                asset.kind != AssetKind::Tone
+                    || used.contains_key(&asset.id) == (wanted == UsedBy::Used)
+            });
+        }
         if let Some(limit) = query.limit {
             out.truncate(limit.max(0) as usize);
         }
     }
     Ok(out)
+}
+
+/// Whether each scene plays on the instrument as the inventory stands.
+pub fn scene_load_states(ws: &Workspace) -> Result<HashMap<i64, LoadState>> {
+    let held = expansion_inventory(ws)?;
+    let scenes = select(
+        ws,
+        &Query {
+            kind: Some(AssetKind::Scene),
+            ..Default::default()
+        },
+    )?;
+    Ok(scenes
+        .iter()
+        .map(|scene| (scene.id, facet::load_state(scene, &held)))
+        .collect())
 }
 
 /// What the workspace says the instrument has, in the shape a requirements check weighs against.

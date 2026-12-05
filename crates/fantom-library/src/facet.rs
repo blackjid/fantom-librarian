@@ -10,14 +10,33 @@
 //! SQL — is the kind of split that drifts.
 
 use fantom_core::model::{model_label, ToneType};
-use fantom_core::requirements::{is_factory_bank, ExpansionInventory};
+use fantom_core::requirements::{is_factory_bank, ExpansionInventory, Holding};
 
-use crate::model::{Asset, AssetDetail, Facet, Facets, Plays, Query};
+use crate::model::{Asset, AssetDetail, Facet, Facets, LoadState, Plays, Query};
 
-/// The engine an asset is, or the dominant one it plays.
-pub fn engine_of(asset: &Asset) -> Option<String> {
-    // A scene of mixed engines stores `—`; that is not something to filter by.
-    (!asset.engine.is_empty() && asset.engine != "—").then(|| asset.engine.clone())
+/// The types an asset is, or plays.
+///
+/// A tone is one. A scene is every type its played zones reach, not just the first of them: it is
+/// the same asset under each, and a scene that opens on a ZEN-Core zone is no less a way to find
+/// the MODEL bank its next zone plays.
+pub fn engines_of(asset: &Asset) -> Vec<String> {
+    match &asset.detail {
+        AssetDetail::Scene(scene) => scene
+            .engines
+            .iter()
+            .filter(|engine| is_named(engine))
+            .cloned()
+            .collect(),
+        AssetDetail::Tone(_) => is_named(&asset.engine)
+            .then(|| asset.engine.clone())
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// A scene whose zones name no type at all stores `—`; that is not something to filter by.
+fn is_named(engine: &str) -> bool {
+    !engine.is_empty() && engine != "—"
 }
 
 /// The models and expansions an asset is, or plays: `MODEL JP8`, `SN-AP EXSN01`, `ZEN-Core PR-A`.
@@ -57,6 +76,14 @@ fn model_name(engine: &str, id: u32) -> String {
         Some(model) => format!("{engine} {model}"),
         None => format!("{engine} #{id}"),
     }
+}
+
+/// Whether a bank value belongs to a type. A bank opens with the type that reaches it — `MODEL JP8`
+/// — because that is how [`models_of`] builds it, and no type label carries a space.
+fn is_bank_of(model: &str, engine: &str) -> bool {
+    model
+        .strip_prefix(engine)
+        .is_some_and(|bank| bank.starts_with(' '))
 }
 
 /// The `ENGINE BANK` an external reference opens with, dropping the `PC nnn "name"` that follows.
@@ -101,6 +128,25 @@ pub fn needs_uninstalled_expansion(asset: &Asset, held: &ExpansionInventory) -> 
     expansion_codes(asset)
         .into_iter()
         .any(|code| !held.is_installed(code))
+}
+
+/// What an asset's expansions say about playing it now. A user tone a scene needs is not weighed
+/// here: it travels with the file.
+pub fn load_state(asset: &Asset, held: &ExpansionInventory) -> LoadState {
+    let missing: Vec<&str> = expansion_codes(asset)
+        .into_iter()
+        .filter(|code| !held.is_installed(code))
+        .collect();
+    if missing.is_empty() {
+        LoadState::Plays
+    } else if missing
+        .iter()
+        .all(|code| held.holding(code) == Holding::Owned)
+    {
+        LoadState::Loadable
+    } else {
+        LoadState::Missing
+    }
 }
 
 fn expansion_codes(asset: &Asset) -> Vec<&str> {
@@ -158,7 +204,9 @@ fn bank_label(reference: &str) -> &str {
 /// Whether an asset survives the facets a query sets. An empty facet asks nothing.
 pub fn matches(asset: &Asset, query: &Query) -> bool {
     if !query.engines.is_empty()
-        && !engine_of(asset).is_some_and(|engine| query.engines.contains(&engine))
+        && !engines_of(asset)
+            .iter()
+            .any(|engine| query.engines.contains(engine))
     {
         return false;
     }
@@ -182,17 +230,25 @@ pub fn matches(asset: &Asset, query: &Query) -> bool {
 }
 
 /// Every value these assets take, most used first, so the sidebar can offer them with their counts.
-pub fn tally(assets: &[Asset]) -> Facets {
+///
+/// `banks_within` confines the bank tally to the types named in it; empty counts every bank. One
+/// asset reaches banks across types — a scene is whatever its zones point at — so the bank a type
+/// owns cannot be decided by which assets are in hand, only by the bank itself.
+pub fn tally(assets: &[Asset], banks_within: &[String]) -> Facets {
     let mut engines = Tally::default();
     let mut models = Tally::default();
     let mut origins = Tally::default();
     let mut plays = Tally::default();
     for asset in assets {
-        if let Some(engine) = engine_of(asset) {
+        for engine in engines_of(asset) {
             engines.add(engine);
         }
         for model in models_of(asset) {
-            models.add(model);
+            if banks_within.is_empty()
+                || banks_within.iter().any(|engine| is_bank_of(&model, engine))
+            {
+                models.add(model);
+            }
         }
         origins.add(asset.origin.as_str().to_string());
         if let Some(needs) = plays_of(asset) {
@@ -298,6 +354,55 @@ mod tests {
         );
         // One entry per bank, however many zones reach for it, in the order first played.
         assert_eq!(models_of(&scene), ["MODEL JP8", "ZEN-Core PR-A"]);
+    }
+
+    #[test]
+    fn a_scene_is_found_under_every_type_it_plays() {
+        let mut mixed = scene(&[], &["MODEL JP8 PC 010", "ZEN-Core PR-A PC 060"]);
+        if let AssetDetail::Scene(detail) = &mut mixed.detail {
+            detail.engines = vec!["ZEN-Core".into(), "MODEL".into()];
+        }
+        assert_eq!(engines_of(&mixed), ["ZEN-Core", "MODEL"]);
+        assert!(matches(
+            &mixed,
+            &Query {
+                engines: vec!["MODEL".into()],
+                ..Default::default()
+            }
+        ));
+    }
+
+    /// The bug this guards: a scene reaches banks across types, so counting the banks of the
+    /// assets a type leaves would offer `ZEN-Core PR-A` under `MODEL`.
+    #[test]
+    fn a_chosen_type_is_offered_only_its_own_banks() {
+        let mut mixed = scene(&[], &["MODEL JP8 PC 010", "ZEN-Core PR-A PC 060"]);
+        if let AssetDetail::Scene(detail) = &mut mixed.detail {
+            detail.engines = vec!["MODEL".into(), "ZEN-Core".into()];
+        }
+        let assets = [mixed];
+
+        let whole = tally(&assets, &[]);
+        assert_eq!(values(&whole.models), ["MODEL JP8", "ZEN-Core PR-A"]);
+
+        let within = tally(&assets, &["MODEL".to_string()]);
+        assert_eq!(values(&within.models), ["MODEL JP8"]);
+    }
+
+    fn values(facets: &[Facet]) -> Vec<&str> {
+        facets.iter().map(|facet| facet.value.as_str()).collect()
+    }
+
+    #[test]
+    fn a_scene_plays_once_its_expansion_is_loaded_and_waits_on_one_that_is_owned() {
+        let needs = scene(&[], &["SN-AP EXSN01 PC 001"]);
+        let mut held = ExpansionInventory::default();
+        assert_eq!(load_state(&needs, &held), LoadState::Missing);
+        held.record("EXSN01", Holding::Owned);
+        assert_eq!(load_state(&needs, &held), LoadState::Loadable);
+        held.record("EXSN01", Holding::Loaded);
+        assert_eq!(load_state(&needs, &held), LoadState::Plays);
+        assert_eq!(load_state(&scene(&[], &[]), &held), LoadState::Plays);
     }
 
     #[test]

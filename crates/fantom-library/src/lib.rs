@@ -21,6 +21,7 @@ pub mod catalog;
 pub mod facet;
 pub mod factory;
 pub mod import;
+pub mod links;
 pub mod model;
 pub mod rescan;
 pub mod workspace;
@@ -426,6 +427,49 @@ mod tests {
         assert!(scenes.is_empty(), "{} scenes were seeded", scenes.len());
     }
 
+    /// The instrument reaches a bank through a type, and the sidebar asks it that way round.
+    #[test]
+    fn a_chosen_type_narrows_the_banks_on_offer() {
+        let (_dir, mut ws) = workspace();
+        crate::factory::seed(&mut ws).unwrap();
+
+        let browsing = Query {
+            kind: Some(AssetKind::Tone),
+            ..Default::default()
+        };
+        let whole = catalog::facets(&ws, &browsing).unwrap();
+        assert!(whole.engines.len() > 1, "seeding gives one type only");
+        let chosen = whole.engines[0].value.clone();
+
+        let within = catalog::facets(
+            &ws,
+            &Query {
+                engines: vec![chosen.clone()],
+                ..browsing
+            },
+        )
+        .unwrap();
+
+        // Every type is still a press away; only the banks below it are narrowed.
+        let names = |facets: &[crate::model::Facet]| {
+            facets
+                .iter()
+                .map(|facet| (facet.value.clone(), facet.count))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&within.engines), names(&whole.engines));
+        assert!(!within.models.is_empty());
+        assert!(within.models.len() < whole.models.len());
+        assert!(
+            within
+                .models
+                .iter()
+                .all(|model| model.value.starts_with(&format!("{chosen} "))),
+            "banks from another type are still on offer: {:?}",
+            names(&within.models)
+        );
+    }
+
     #[test]
     fn expansion_catalogs_stay_in_the_library_but_can_be_filtered_by_installation() {
         let (_dir, mut ws) = workspace();
@@ -673,6 +717,182 @@ mod tests {
 
         // The workspace records where it got to, so opening it again reads no files at all.
         assert_eq!(rescan::scene_names(&ws).unwrap(), 0);
+    }
+
+    /// A committed scene that names a built-in sound links to the seeded row, by address alone.
+    #[test]
+    fn a_factory_zone_links_exactly_to_its_seeded_tone() {
+        let (_tmp, mut ws) = workspace();
+        factory::seed(&mut ws).unwrap();
+        import(
+            &mut ws,
+            &[fixtures().join("tests/TEST 1")],
+            &SourceInfo::default(),
+        )
+        .unwrap();
+
+        let scene = catalog::assets(
+            &ws,
+            &Query {
+                kind: Some(AssetKind::Scene),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .remove(0);
+        let model::AssetDetail::Scene(detail) = &scene.detail else {
+            panic!("not a scene")
+        };
+        let links = links::zones_of(&ws, scene.id).unwrap();
+        let played = detail.zones.iter().filter(|zone| zone.state != "unused");
+        assert_eq!(links.len(), played.clone().count());
+        let builtin: Vec<_> = played.filter(|zone| zone.bank != "USER").collect();
+        assert!(!builtin.is_empty(), "the fixture plays no built-in sound");
+        for zone in builtin {
+            let link = links.iter().find(|link| link.zone == zone.number).unwrap();
+            assert_eq!(link.confidence, links::Confidence::Exact, "{}", zone.tone);
+            let tone = catalog::asset(&ws, link.tone_id.unwrap()).unwrap();
+            assert_eq!(tone.fantom_name, zone.tone);
+            assert_eq!(tone.origin, model::Origin::Factory);
+        }
+    }
+
+    /// A user zone is Exact only when its own file holds the record under the name the zone shows;
+    /// a name match elsewhere is Probable, and nothing at all is Unresolved.
+    #[test]
+    fn a_user_zone_is_exact_only_when_its_file_holds_that_tone() {
+        use fantom_core::address;
+        use model::{AssetDetail, SceneDetail, ZoneDetail};
+
+        let (_tmp, ws) = workspace();
+        let spec = address::spec_for_tag(b"PATa").expect("ZEN-Core user bank");
+        let tag = String::from_utf8_lossy(&spec.tag).to_string();
+        let db = ws.db();
+        db.execute_batch(
+            "INSERT INTO sources (id, name, imported_at) VALUES (1, 'backup', 0), (2, 'pack', 0);
+             INSERT INTO files (id, source_id, file_name, content_hash, size, stored_path, kind, status)
+               VALUES (1, 1, 'a.svd', 'a', 0, '', 'svd', 'ok'), (2, 2, 'b.svz', 'b', 0, '', 'svz', 'ok');",
+        )
+        .unwrap();
+        let asset = |id: i64, kind: &str, name: &str, detail: &str| {
+            db.execute(
+                "INSERT INTO assets (id, kind, identity_hash, fantom_name, imported_name, detail, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4, ?5, 0)",
+                rusqlite::params![id, kind, format!("t{id}"), name, detail],
+            )
+            .unwrap();
+        };
+        let occurrence = |asset: i64, file: i64, slot: i64, area: &str, name: &str| {
+            db.execute(
+                "INSERT INTO occurrences (asset_id, file_id, slot, area, name_at_import)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![asset, file, slot, area, name],
+            )
+            .unwrap();
+        };
+        let zone = |number: u8, pc: u8, name: &str| ZoneDetail {
+            number,
+            enabled: true,
+            muted: false,
+            state: "on".into(),
+            groups: Vec::new(),
+            engine: "ZEN-Core".into(),
+            bank: "USER".into(),
+            tone: name.into(),
+            msb: spec.msb,
+            lsb: spec.lsb_first,
+            pc,
+            key_low: 0,
+            key_high: 127,
+            velocity_low: 1,
+            velocity_high: 127,
+            level: 100,
+            pan: 0,
+            transpose: 0,
+            octave: 0,
+            midi_channel: 1,
+            arpeggio: false,
+        };
+        // Zone 1 is in the backup; zone 2 names a tone the pack did not bundle; zone 3 names none.
+        let scene = SceneDetail {
+            bpm: 120.0,
+            level: 100,
+            active_zones: 3,
+            zones: vec![
+                zone(1, 3, "Warm Pad"),
+                zone(2, 9, "Lead"),
+                zone(3, 12, "Gone"),
+            ],
+            engines: vec!["ZEN-Core".into()],
+            groups: Vec::new(),
+            user_tones: Vec::new(),
+            external_refs: Vec::new(),
+            factory_refs: Vec::new(),
+            requirements: Default::default(),
+        };
+        asset(
+            1,
+            "scene",
+            "Pack scene",
+            &serde_json::to_string(&AssetDetail::Scene(scene)).unwrap(),
+        );
+        occurrence(1, 2, 1, "PRFa", "Pack scene");
+        asset(2, "tone", "Warm Pad", "{}");
+        occurrence(2, 2, 3, &tag, "Warm Pad");
+        // `Lead` lives in the backup only, so the pack scene can reach it by name alone.
+        asset(3, "tone", "Lead", "{}");
+        occurrence(3, 1, 9, &tag, "Lead");
+
+        asset(4, "tone", "Idle", "{}");
+
+        let links = links::zones_of(&ws, 1).unwrap();
+        let of = |zone: u8| links.iter().find(|link| link.zone == zone).unwrap();
+        assert_eq!(
+            (of(1).tone_id, of(1).confidence),
+            (Some(2), links::Confidence::Exact)
+        );
+        assert_eq!(
+            (of(2).tone_id, of(2).confidence),
+            (Some(3), links::Confidence::Probable)
+        );
+        assert_eq!(
+            (of(3).tone_id, of(3).confidence),
+            (None, links::Confidence::Unresolved)
+        );
+
+        let used = links::scenes_using(&ws, 2).unwrap();
+        assert_eq!(used.len(), 1);
+        assert_eq!(used[0].scene_id, 1);
+
+        let tones = |used_by| {
+            let query = Query {
+                kind: Some(AssetKind::Tone),
+                used_by: Some(used_by),
+                ..Default::default()
+            };
+            let mut ids: Vec<i64> = catalog::assets(&ws, &query)
+                .unwrap()
+                .iter()
+                .map(|tone| tone.id)
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(tones(model::UsedBy::Unused), [4]);
+        assert_eq!(tones(model::UsedBy::Used), [2, 3]);
+        assert_eq!(tones(model::UsedBy::Any), [2, 3, 4]);
+
+        // A scene is found by a tone one of its zones plays.
+        let found = catalog::assets(
+            &ws,
+            &Query {
+                search: "warm".into(),
+                kind: Some(AssetKind::Scene),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(found.len(), 1);
     }
 
     /// The real thing, when a fixture is present. Skips rather than fails so the suite still runs
