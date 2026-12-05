@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, HardDriveDownload, Minus, Plus, ShoppingBag } from "lucide-react";
+import { ArrowLeft, CircleAlert, HardDriveDownload, Minus, Plus, ShoppingBag } from "lucide-react";
 import {
   api,
   message,
@@ -40,6 +40,10 @@ const FAMILIES: { key: ExpansionFamily; title: string; hint: string }[] = [
 const SET =
   "data-[state=on]:border-primary/50 data-[state=on]:bg-primary/15 data-[state=on]:text-primary";
 
+/** Not owned is where everything starts, not an alarm, so it reads as a plain selection. */
+const NEUTRAL =
+  "data-[state=on]:border-border data-[state=on]:bg-muted data-[state=on]:text-foreground";
+
 /** The ladder, in the order it climbs. */
 const RUNGS: { value: Holding; label: string; icon: typeof Minus }[] = [
   { value: "unowned", label: "Not owned", icon: Minus },
@@ -59,12 +63,22 @@ export function ExpansionsPanel({
   onError,
   onChanged,
   loadInfo,
+  focusCode,
+  onOpenScenes,
+  onBack,
+  backLabel,
 }: {
   onError: (error: string | null) => void;
   /** Tells the shell the inventory moved, so marks and counts elsewhere follow. */
   onChanged: () => void;
   /** What each scene needs, from the backend: the one rule behind every mark. */
   loadInfo: Record<number, LoadInfo>;
+  /** An expansion to scroll to and flash: the one a scene sent the user here for. */
+  focusCode?: string | null;
+  /** Show the scenes that need an expansion. */
+  onOpenScenes: (code: string) => void;
+  onBack?: () => void;
+  backLabel?: string;
 }) {
   const [filter, setFilter] = useState<"all" | "needed" | "toload">("all");
   const [entries, setEntries] = useState<ExpansionEntry[] | null>(null);
@@ -85,6 +99,15 @@ export function ExpansionsPanel({
     // Loaded once when the panel opens; every edit refreshes it itself.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The row a scene sent us for, brought to the middle once the list has it.
+  const hasEntries = entries !== null;
+  useEffect(() => {
+    if (!focusCode || !hasEntries) return;
+    document
+      .getElementById(`expansion-${focusCode}`)
+      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focusCode, hasEntries]);
 
   async function set(code: string, holding: Holding) {
     try {
@@ -124,6 +147,14 @@ export function ExpansionsPanel({
 
   return (
     <div className="surface flex h-full min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-panel">
+      {onBack && (
+        <div className="border-b px-3 pt-2 pb-1">
+          <Button variant="ghost" size="sm" className="-ml-2" onClick={onBack}>
+            <ArrowLeft data-icon="inline-start" />
+            <span className="truncate">{backLabel ?? "Back"}</span>
+          </Button>
+        </div>
+      )}
       <div className="flex items-center justify-between gap-3 border-b p-3">
         <h2 className="text-sm font-medium">Expansions</h2>
         <span className="text-xs text-muted-foreground">
@@ -189,15 +220,29 @@ export function ExpansionsPanel({
                   {group.map((entry) => (
                     <li
                       key={entry.code}
-                      className="flex items-center gap-3 rounded-md py-1.5 pr-1 pl-2 hover:bg-accent/40"
+                      id={`expansion-${entry.code}`}
+                      className={cn(
+                        "flex items-center gap-3 rounded-md py-1.5 pr-1 pl-2 hover:bg-accent/40",
+                        focusCode === entry.code && "zone-flash",
+                      )}
                     >
                       <span className="w-24 shrink-0 font-mono text-sm">{entry.code}</span>
                       <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
                         {entry.catalogued
-                          ? `${entry.engine} · ${plural(entry.sounds, "sound")}${
-                              usedBy[entry.code] ? ` · used by ${plural(usedBy[entry.code]!, "scene")}` : ""
-                            }`
+                          ? `${entry.engine} · ${plural(entry.sounds, "sound")}`
                           : "no bundled catalog — recorded by hand"}
+                        {usedBy[entry.code] ? (
+                          <>
+                            {" · "}
+                            <button
+                              type="button"
+                              onClick={() => onOpenScenes(entry.code)}
+                              className="underline underline-offset-2 hover:text-foreground"
+                            >
+                              used by {plural(usedBy[entry.code]!, "scene")}
+                            </button>
+                          </>
+                        ) : null}
                       </span>
                       <ToggleGroup
                         type="single"
@@ -216,7 +261,10 @@ export function ExpansionsPanel({
                             key={value}
                             value={value}
                             aria-label={`${entry.code} ${value}`}
-                            className={cn(SET, entry.state === value || "text-muted-foreground")}
+                            className={cn(
+                              entry.state === "unowned" ? NEUTRAL : SET,
+                              entry.state === value || "text-muted-foreground",
+                            )}
                           >
                             <Icon data-icon="inline-start" />
                             {label}

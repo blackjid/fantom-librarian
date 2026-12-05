@@ -31,6 +31,7 @@ import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { LOAD_MARK } from "@/components/AssetList";
+import { Picker } from "@/components/Picker";
 import { blocking, infoOf } from "@/lib/needs";
 import { date, note, pan, plural, range, signed } from "@/lib/format";
 
@@ -47,6 +48,9 @@ export function AssetDetail({
   load,
   loads,
   songs,
+  allSongs,
+  onOpenSong,
+  onSongsChanged,
   onOpenExpansions,
 }: {
   asset: Asset;
@@ -56,7 +60,12 @@ export function AssetDetail({
   loads: Record<number, LoadInfo>;
   /** Songs this asset is linked to. */
   songs: Song[];
-  onOpenExpansions: () => void;
+  /** Every song, for the picker that adds this asset to one. */
+  allSongs: Song[];
+  onOpenSong: (songId: number) => void;
+  onSongsChanged: () => void;
+  /** Open the inventory, bringing one expansion's row to the eye. */
+  onOpenExpansions: (code?: string) => void;
   onChanged: () => void;
   /** Open a tone in the explorer, remembering the zone it was opened from. */
   onOpenTone: (toneId: number, zone?: number) => void;
@@ -74,6 +83,9 @@ export function AssetDetail({
         onError={setError}
         load={load}
         songs={songs}
+        allSongs={allSongs}
+        onOpenSong={onOpenSong}
+        onSongsChanged={onSongsChanged}
       />
       {error && (
         <Alert variant="destructive" className="mx-4 mb-2 w-auto">
@@ -140,22 +152,30 @@ function Header({
   onError,
   load,
   songs,
+  allSongs,
+  onOpenSong,
+  onSongsChanged,
 }: {
   asset: Asset;
   onChanged: () => void;
   onError: (error: string | null) => void;
   load: LoadInfo;
   songs: Song[];
+  allSongs: Song[];
+  onOpenSong: (songId: number) => void;
+  onSongsChanged: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(asset.fantom_name);
   const [nameError, setNameError] = useState<string | null>(null);
+  const [addingSong, setAddingSong] = useState(false);
 
   // A different asset in the same pane must not inherit the last one's half-typed name.
   useEffect(() => {
     setEditing(false);
     setDraft(asset.fantom_name);
     setNameError(null);
+    setAddingSong(false);
   }, [asset.id, asset.fantom_name]);
 
   // Scene names are hardware-verified, so they are editable. Tone renaming waits for a write
@@ -225,6 +245,7 @@ function Header({
               {asset.kind}
             </Badge>
             <LoadBadge load={load} />
+            {silence(asset) && <span title="From the zones' own settings, apart from the mark">{silence(asset)}</span>}
             {asset.engine && <span>{asset.engine}</span>}
             {asset.detail.kind === "scene" && (
               <>
@@ -253,7 +274,11 @@ function Header({
             {asset.origin === "factory" && (
               <>
                 {asset.engine && <span>·</span>}
-                <span>in the instrument</span>
+                <span>
+                  {load.codes.length > 0
+                    ? `in ${load.codes.map((c) => c.code).join(", ")} · ${HOLDING_WORDS[load.state]}`
+                    : "in the instrument"}
+                </span>
               </>
             )}
             {asset.imported_name !== asset.fantom_name && (
@@ -263,11 +288,31 @@ function Header({
               </>
             )}
           </div>
-          {songs.length > 0 && (
-            <p className="text-xs text-muted-foreground">
-              Songs:{" "}
-              {songs.map((song) => (song.artist ? `${song.title} (${song.artist})` : song.title)).join(", ")}
-            </p>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            {songs.length > 0 && <span>Songs:</span>}
+            {songs.map((song) => (
+              <button
+                key={song.id}
+                type="button"
+                onClick={() => onOpenSong(song.id)}
+                className="underline underline-offset-2 hover:text-foreground"
+              >
+                {song.artist ? `${song.title} (${song.artist})` : song.title}
+              </button>
+            ))}
+            <Button size="xs" variant="outline" onClick={() => setAddingSong((open) => !open)}>
+              <Plus data-icon="inline-start" />
+              Add to song…
+            </Button>
+          </div>
+          {addingSong && (
+            <AddToSong
+              asset={asset}
+              songs={allSongs}
+              onClose={() => setAddingSong(false)}
+              onAdded={onSongsChanged}
+              onError={onError}
+            />
           )}
         </div>
 
@@ -288,6 +333,77 @@ function Header({
           {asset.archived_at ? "Restore" : "Archive"}
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** What the load state says about an expansion a built-in sound lives in. */
+const HOLDING_WORDS: Record<LoadInfo["state"], string> = {
+  plays: "loaded",
+  loadable: "owned, not loaded",
+  missing: "not owned",
+};
+
+/**
+ * What the zones say about sound, apart from the expansion mark: nothing switched on at all, or
+ * zones that are on with their level at zero.
+ */
+function silence(asset: Asset): string {
+  if (asset.detail.kind !== "scene") return "";
+  const used = asset.detail.zones.filter((zone) => zone.state !== "unused");
+  if (used.length === 0) return "";
+  if (!used.some((zone) => zone.state === "on" || zone.state === "grouped")) return "nothing switched on";
+  const silent = used.filter((zone) => (zone.state === "on" || zone.state === "grouped") && zone.level === 0);
+  return silent.length > 0 ? `${plural(silent.length, "zone")} silent (level 0)` : "";
+}
+
+/** Pick a song to add this asset to: keyboard-usable, and the song is one click away afterwards. */
+function AddToSong({
+  asset,
+  songs,
+  onClose,
+  onAdded,
+  onError,
+}: {
+  asset: Asset;
+  songs: Song[];
+  onClose: () => void;
+  onAdded: () => void;
+  onError: (error: string | null) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const options = songs
+    .filter((song) => !song.links.some((l) => l.asset_id === asset.id))
+    .filter((song) => !q || `${song.title} ${song.artist}`.toLowerCase().includes(q))
+    .slice(0, 8);
+  return (
+    <div className="max-w-sm">
+      <Picker
+        autoFocus
+        query={query}
+        onQuery={setQuery}
+        options={options}
+        keyOf={(song) => song.id}
+        label="Add to song"
+        placeholder={songs.length === 0 ? "No songs yet — create one in Songs" : "Search songs…"}
+        onClose={onClose}
+        onPick={async (song) => {
+          onError(null);
+          try {
+            await api.linkSong(song.id, asset.id);
+            onAdded();
+          } catch (e) {
+            onError(message(e));
+          }
+        }}
+        render={(song) => (
+          <span className="flex flex-col">
+            <span className="truncate">{song.title}</span>
+            {song.artist && <span className="truncate text-xs text-muted-foreground">{song.artist}</span>}
+          </span>
+        )}
+      />
     </div>
   );
 }
@@ -550,9 +666,9 @@ function Note({
 /** How each zone state reads, and what it means for a package. */
 const ZONE_STATE: Record<ZoneState, { label: string; hint: string; className: string }> = {
   on: { label: "on", hint: "Switched on and sounding.", className: "text-scene" },
-  muted: { label: "mute", hint: "Switched on but muted.", className: "text-scene/70" },
+  muted: { label: "muted", hint: "Switched on but muted.", className: "text-scene/70" },
   grouped: {
-    label: "group",
+    label: "by group",
     hint: "Switched off now, but a keyboard group switches it on.",
     className: "text-tone",
   },
@@ -562,7 +678,7 @@ const ZONE_STATE: Record<ZoneState, { label: string; hint: string; className: st
     className: "",
   },
   unused: {
-    label: "—",
+    label: "unused",
     hint: "Never configured: still exactly as the factory left it.",
     className: "",
   },
@@ -692,7 +808,9 @@ function ToneCell({
 
 /** Columns that give way first when the pane is narrow. */
 const LOW = ["pan", "tr", "oct", "ch"];
-const WIDE = "hidden min-[1500px]:table-cell";
+// Container queries, not viewport ones: the pane's own width is what the table has to fit.
+const WIDE = "hidden @min-[48rem]:table-cell";
+const MID = "hidden @min-[34rem]:table-cell";
 
 function Zones({
   sceneId,
@@ -707,9 +825,14 @@ function Zones({
   onOpenTone: (toneId: number, zone: number) => void;
   focusZone: number | null;
   load: LoadInfo;
-  onOpenExpansions: () => void;
+  onOpenExpansions: (code?: string) => void;
 }) {
-  const { zones, groups } = detail;
+  const { zones: allZones, groups } = detail;
+  // Zones nobody set up still print the factory default; one row says how many, and opens them.
+  const unusedZones = allZones.filter((zone) => zone.state === "unused");
+  const [showUnused, setShowUnused] = useState(false);
+  const collapse = unusedZones.length >= 2 && !showUnused;
+  const zones = collapse ? allZones.filter((zone) => zone.state !== "unused") : allZones;
   const [links, setLinks] = useState<Record<number, ZoneLink>>({});
   const focusRef = useRef<HTMLTableRowElement>(null);
   useEffect(() => {
@@ -754,13 +877,19 @@ function Zones({
         <p className="text-xs text-muted-foreground">
           {needs.map((n) => (
             <span key={n.code} className="mr-3 inline-block">
-              <span className="font-mono text-foreground">Needs {n.code}</span> ·{" "}
-              {n.holding === "owned" ? "owned, not loaded" : "not owned"}
+              <button
+                type="button"
+                onClick={() => onOpenExpansions(n.code)}
+                className="font-mono text-foreground underline-offset-2 hover:underline"
+              >
+                Needs {n.code}
+              </button>{" "}
+              · {n.holding === "owned" ? "owned, not loaded" : "not owned"}
             </span>
           ))}
           <button
             type="button"
-            onClick={onOpenExpansions}
+            onClick={() => onOpenExpansions(needs[0]?.code)}
             className="underline underline-offset-2 hover:text-foreground"
           >
             Open Expansions
@@ -794,7 +923,7 @@ function Zones({
       )}
 
       {/* Fourteen columns outrun a narrow pane; the permanent gutter says the rest are there. */}
-      <div className="scroll-region-x overflow-x-auto rounded-md border" data-selectable>
+      <div className="scroll-region-x @container overflow-x-auto rounded-md border" data-selectable>
       <table className="w-full text-xs">
         <thead className="bg-muted/50 text-muted-foreground">
           <tr>
@@ -804,7 +933,8 @@ function Zones({
                   key={head}
                   className={cn(
                     "px-2 py-1.5 text-left font-medium whitespace-nowrap",
-                    LOW.includes(head) && "hidden min-[1500px]:table-cell",
+                    LOW.includes(head) && WIDE,
+                    head === "engine" && MID,
                   )}
                 >
                   {head}
@@ -823,20 +953,25 @@ function Zones({
                 // against `foreground` is hierarchy enough without a second opacity layer.
                 "border-t",
                 zone.state === "unused" ? "text-muted-foreground" : "text-foreground",
-                focusZone === zone.number && "bg-accent/60",
+                focusZone === zone.number && "zone-flash",
               )}
             >
               <td className="px-2 py-1 tabular-nums">{zone.number}</td>
               <td
-                className={cn("px-2 py-1", ZONE_STATE[zone.state].className)}
+                className={cn("px-2 py-1 whitespace-nowrap", ZONE_STATE[zone.state].className)}
                 title={ZONE_STATE[zone.state].hint}
               >
                 {ZONE_STATE[zone.state].label}
+                {(zone.state === "on" || zone.state === "grouped") && zone.level === 0 && (
+                  <span className="ml-1 text-muted-foreground" title="Level 0: it sounds nothing">
+                    · silent
+                  </span>
+                )}
               </td>
               <td className="px-2 py-1 whitespace-nowrap text-tone">
                 {zone.groups.length > 0 ? zone.groups.join(",") : ""}
               </td>
-              <td className="px-2 py-1 whitespace-nowrap">{zone.engine}</td>
+              <td className={cn("px-2 py-1 whitespace-nowrap", MID)}>{zone.engine}</td>
               <td className={cn("px-2 py-1 whitespace-nowrap", zone.bank === "USER" && "text-tone")}>
                 {zone.bank}
               </td>
@@ -871,6 +1006,19 @@ function Zones({
             )}
             </Fragment>
           ))}
+          {collapse && (
+            <tr className="border-t font-sans">
+              <td colSpan={14} className="px-2 py-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowUnused(true)}
+                  className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                >
+                  {unusedZones.length} unused zones — show
+                </button>
+              </td>
+            </tr>
+          )}
         </tbody>
         </table>
       </div>

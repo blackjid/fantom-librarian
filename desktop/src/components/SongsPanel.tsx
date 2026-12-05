@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { Music4, Plus, Search, Trash2, Unlink } from "lucide-react";
+import { createContext, useContext, useEffect, useState } from "react";
+import { ArrowLeft, Music4, Plus, Search, Trash2, Unlink } from "lucide-react";
 import { api, message, type Asset, type LoadInfo, type Song } from "@/lib/api";
-import { LOAD_MARK } from "@/components/AssetList";
+import { LOAD_MARK, zoneSummary } from "@/components/AssetList";
+import { Picker } from "@/components/Picker";
 import { infoOf, worstLoad } from "@/lib/needs";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -27,6 +28,9 @@ import {
 } from "@/components/ui/empty";
 import { plural } from "@/lib/format";
 
+/** What the picker needs from the shell without threading it through every level. */
+const LoadContext = createContext<{ loadInfo: Record<number, LoadInfo> }>({ loadInfo: {} });
+
 /**
  * Songs are cover-band context, not a setlist manager: a song points at the scenes and tones that
  * suit it, and nothing about a song is ever written into a FANTOM file.
@@ -39,10 +43,14 @@ export function SongsPanel({
   loadInfo,
   onOpenTone,
   onOpenScene,
+  onBack,
+  backLabel,
 }: {
   songs: Song[];
   selectedId: number | null;
   onSelect: (id: number | null) => void;
+  onBack?: () => void;
+  backLabel?: string;
   onChanged: () => void;
   /** Each scene's mark, so a song can say whether its scenes will play. */
   loadInfo: Record<number, LoadInfo>;
@@ -63,8 +71,17 @@ export function SongsPanel({
   );
 
   return (
+    <LoadContext.Provider value={{ loadInfo }}>
     <div className="surface flex h-full min-w-0 flex-1 overflow-hidden rounded-2xl bg-panel">
       <div className="flex w-72 min-w-[15rem] flex-col">
+        {onBack && (
+          <div className="border-b px-3 pt-2 pb-1">
+            <Button variant="ghost" size="sm" className="-ml-2" onClick={onBack}>
+              <ArrowLeft data-icon="inline-start" />
+              <span className="truncate">{backLabel ?? "Back"}</span>
+            </Button>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-2 border-b p-3">
           <h2 className="text-sm font-medium">Songs</h2>
           <Button size="sm" variant="outline" onClick={() => setCreating(true)}>
@@ -151,7 +168,13 @@ export function SongsPanel({
                     </span>
                     {song.links.length > 0 && (
                       <span className="text-[10px] text-muted-foreground">
-                        {plural(song.links.length, "sound")}
+                        {[
+                          sceneLinks(song).length > 0 && plural(sceneLinks(song).length, "scene"),
+                          song.links.length > sceneLinks(song).length &&
+                            plural(song.links.length - sceneLinks(song).length, "tone"),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </span>
                     )}
                   </button>
@@ -202,6 +225,7 @@ export function SongsPanel({
         )}
       </div>
     </div>
+    </LoadContext.Provider>
   );
 }
 
@@ -322,7 +346,7 @@ function SongDetail({
             <DialogHeader>
               <DialogTitle>Delete “{song.title}”?</DialogTitle>
               <DialogDescription>
-                Its notes and {plural(song.links.length, "linked sound")} go with it. The sounds
+                Its notes and {plural(song.links.length, "link")} go with it. The scenes and tones
                 themselves stay in your library. This cannot be undone.
               </DialogDescription>
             </DialogHeader>
@@ -359,7 +383,7 @@ function SongDetail({
 
         <section className="flex flex-col gap-2">
           <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Linked sounds
+            Linked scenes and tones
           </h3>
           {song.links.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nothing linked yet.</p>
@@ -426,17 +450,18 @@ function SongDetail({
   );
 }
 
-/** Link a scene: type to search the library, click a result. */
-function ScenePicker({ linked, onPick }: { linked: number[]; onPick: (scene: Asset) => void }) {
+/** Link a scene or tone: type to search the library, pick with the arrows and Enter or a click. */
+function ScenePicker({ linked, onPick }: { linked: number[]; onPick: (asset: Asset) => void }) {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Asset[]>([]);
+  const { loadInfo } = useContext(LoadContext);
 
   useEffect(() => {
     if (!query.trim()) return setFound([]);
     let live = true;
     const timer = setTimeout(() => {
       api
-        .listAssets({ search: query, kind: "scene", limit: 12 })
+        .listAssets({ search: query, limit: 12 })
         .then((rows) => live && setFound(rows))
         .catch(() => {});
     }, 150);
@@ -446,37 +471,40 @@ function ScenePicker({ linked, onPick }: { linked: number[]; onPick: (scene: Ass
     };
   }, [query]);
 
-  const options = found.filter((scene) => !linked.includes(scene.id));
   return (
-    <div className="flex flex-col gap-1">
-      <div className="relative">
-        <Plus className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Link a scene…"
-          aria-label="Link a scene"
-          className="pl-8"
-        />
-      </div>
-      {options.length > 0 && (
-        <ul className="flex flex-col rounded-md border p-1">
-          {options.map((scene) => (
-            <li key={scene.id}>
-              <button
-                type="button"
-                className="w-full truncate rounded px-2 py-1 text-left text-sm hover:bg-accent"
-                onClick={() => {
-                  onPick(scene);
-                  setQuery("");
-                }}
-              >
-                {scene.fantom_name}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <Picker
+      query={query}
+      onQuery={setQuery}
+      options={found.filter((asset) => !linked.includes(asset.id))}
+      keyOf={(asset) => asset.id}
+      onPick={onPick}
+      placeholder="Link a scene or tone…"
+      label="Link a scene or tone"
+      render={(asset) => {
+        const mark = LOAD_MARK[infoOf(loadInfo, asset.id).state];
+        return (
+          <span className="flex min-w-0 items-center gap-2">
+            <span className={cn("shrink-0", mark.className)} title={mark.label}>
+              {mark.mark}
+            </span>
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate">
+                {asset.fantom_name}
+                <span className="ml-2 text-[10px] text-muted-foreground">{asset.kind}</span>
+              </span>
+              <span className="truncate text-xs text-muted-foreground">
+                {[assetSummary(asset), asset.sources[0]?.source_name].filter(Boolean).join(" · ")}
+              </span>
+            </span>
+          </span>
+        );
+      }}
+    />
   );
+}
+
+/** What a picker row says under the name: a scene's first tones, or where a tone lives. */
+function assetSummary(asset: Asset): string {
+  if (asset.detail.kind === "scene") return zoneSummary(asset);
+  return [asset.detail.engine, asset.detail.bank].filter(Boolean).join(" ");
 }

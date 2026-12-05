@@ -265,3 +265,19 @@
       var(--surface-shadow);
   }
 }
+
+/* The row a Back lands on: a ring and tint that fade, so the eye finds it and then lets it go. */
+@keyframes zone-flash {
+  0%,
+  55% {
+    background-color: color-mix(in oklab, var(--primary) 28%, transparent);
+    box-shadow: inset 3px 0 0 var(--primary);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 3px 0 0 transparent;
+  }
+}
+.zone-flash {
+  animation: zone-flash 2s ease-out;
+}

@@ -125,6 +125,12 @@ export default function App() {
   /** Where Back goes: each hop from a zone to a tone, a tone to a scene, or a song to either. */
   const [trail, setTrail] = useState<Trail[]>([]);
   const [focusZone, setFocusZone] = useState<number | null>(null);
+  /** An expansion the inventory should bring to the eye, when it was opened from a scene. */
+  const [focusCode, setFocusCode] = useState<string | null>(null);
+  /** Counters the list and search field watch: a change asks them for focus. */
+  const [focusAsk, setFocusAsk] = useState({ list: 0, search: 0 });
+  const ask = (what: "list" | "search") =>
+    setFocusAsk((current) => ({ ...current, [what]: current[what] + 1 }));
   /** Every scene's and tone's verdict and codes, fetched once and shared by every view. */
   const [loadInfo, setLoadInfo] = useState<Record<number, LoadInfo>>({});
   const [useCounts, setUseCounts] = useState<Record<number, number>>({});
@@ -445,7 +451,9 @@ export default function App() {
     setView(next);
     setTrail([]);
     setFocusZone(null);
+    setFocusCode(null);
     if (next === "library" || next === "explorer") {
+      ask("search");
       setLastBrowse(next);
       setAllFilters((current) => ({
         ...current,
@@ -465,6 +473,18 @@ export default function App() {
     setTrail([]);
   };
 
+  /** Remember where this is, so Back can return to it with its filters. */
+  const pushTrail = (from: Pick<Trail, "zone" | "label">) =>
+    setTrail((current) => [
+      ...current,
+      {
+        view,
+        selectedId: view === "library" || view === "explorer" ? (selected?.id ?? null) : null,
+        filters: allFilters,
+        ...from,
+      },
+    ]);
+
   /** Open an asset in the view that holds its kind, leaving a way back to where this was. */
   const openAsset = async (
     id: number,
@@ -473,15 +493,7 @@ export default function App() {
   ) => {
     try {
       const asset = await api.getAsset(id);
-      setTrail((current) => [
-        ...current,
-        {
-          view,
-          selectedId: view === "songs" ? null : (selected?.id ?? null),
-          filters: allFilters,
-          ...from,
-        },
-      ]);
+      pushTrail(from);
       setSelection((current) => ({ ...current, [to]: asset }));
       // The target view may be filtered to something that hides the asset; arriving is not the
       // moment to leave the user looking at a list that does not contain what they asked for.
@@ -499,12 +511,40 @@ export default function App() {
       setFocusZone(null);
       setLastBrowse(to);
       setView(to);
+      ask("list");
     } catch (e) {
       setError(message(e));
     }
   };
   const here = (zone?: number) =>
-    view === "songs" ? "Back to Songs" : backLabel(selected, zone);
+    view === "songs"
+      ? "Back to Songs"
+      : view === "expansions"
+        ? "Back to Expansions"
+        : backLabel(selected, zone);
+  /** From a scene or tone to a song that holds it. */
+  const openSong = (id: number) => {
+    pushTrail({ label: here() });
+    setNotice(null);
+    setSelectedSong(id);
+    setView("songs");
+  };
+  /** To the inventory, optionally bringing one expansion's row to the eye. */
+  const openExpansions = (code?: string) => {
+    pushTrail({ label: here() });
+    setNotice(null);
+    setFocusCode(code ?? null);
+    setView("expansions");
+  };
+  /** From the inventory to the scenes that need one expansion. */
+  const openScenesNeeding = (code: string) => {
+    pushTrail({ label: here() });
+    setNotice(null);
+    setAllFilters((current) => ({ ...current, library: { ...NO_FILTERS, needsCode: code } }));
+    setLastBrowse("library");
+    setView("library");
+    ask("list");
+  };
   const openTone = (id: number, zone?: number) =>
     openAsset(id, "explorer", { zone, label: here(zone) });
   const openScene = (id: number, zone?: number) =>
@@ -528,7 +568,30 @@ export default function App() {
       }
     }
     setFocusZone(step.zone ?? null);
+    setFocusCode(null);
+    if (step.view === "library" || step.view === "explorer") ask("list");
   };
+
+  // Back from the keyboard: ⌘[ and Alt+← anywhere, Backspace when no text field has the key.
+  const backRef = useRef(back);
+  backRef.current = back;
+  const hasTrail = trail.length > 0;
+  useEffect(() => {
+    if (!hasTrail) return;
+    const onKey = (event: KeyboardEvent) => {
+      const typing = (event.target as HTMLElement | null)?.closest("input, textarea, [contenteditable]");
+      const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
+      const goBack =
+        (event.metaKey && event.key === "[") ||
+        (event.altKey && event.key === "ArrowLeft") ||
+        (event.key === "Backspace" && plain && !typing);
+      if (!goBack) return;
+      event.preventDefault();
+      void backRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [hasTrail]);
 
   // Reopening is a local database read and usually beats the eye. Showing the spinner only once
   // it is genuinely slow keeps a flash of one off every launch.
@@ -683,12 +746,18 @@ export default function App() {
             onError={setError}
             onChanged={inventoryChanged}
             loadInfo={loadInfo}
+            focusCode={focusCode}
+            onOpenScenes={openScenesNeeding}
+            onBack={trail.length > 0 ? () => void back() : undefined}
+            backLabel={trail[trail.length - 1]?.label}
           />
         ) : view === "songs" ? (
           <SongsPanel
             songs={songs}
             selectedId={selectedSong}
             onSelect={setSelectedSong}
+            onBack={trail.length > 0 ? () => void back() : undefined}
+            backLabel={trail[trail.length - 1]?.label}
             onChanged={reloadSidebar}
             loadInfo={loadInfo}
             onOpenTone={(id) => void openTone(id)}
@@ -730,6 +799,7 @@ export default function App() {
               songs={songs}
               subtitle={heading.subtitle}
               searchRef={searchRef}
+              focusAsk={focusAsk}
               loadInfo={loadInfo}
               useCounts={mode === "explorer" ? useCounts : undefined}
               onBack={trail.length > 0 ? () => void back() : undefined}
@@ -796,7 +866,10 @@ export default function App() {
                   load={infoOf(loadInfo, selected.id)}
                   loads={loadInfo}
                   songs={songs.filter((song) => song.links.some((l) => l.asset_id === selected.id))}
-                  onOpenExpansions={() => go("expansions")}
+                  onOpenExpansions={openExpansions}
+                  allSongs={songs}
+                  onOpenSong={openSong}
+                  onSongsChanged={reloadSidebar}
                   focusZone={focusZone}
                 />
               ) : (

@@ -154,8 +154,7 @@ export function Sidebar({
             <Row
               icon={Boxes}
               label="Expansions"
-              count={expansionsToLoad}
-              countMark={expansionsToLoad > 0 ? "◐" : undefined}
+              countLabel={expansionsToLoad > 0 ? `${expansionsToLoad} to load` : undefined}
               active={view === "expansions"}
               onClick={() => onView("expansions")}
             />
@@ -447,7 +446,7 @@ function Row({
   iconClassName,
   label,
   count,
-  countMark,
+  countLabel,
   active,
   onClick,
   dim,
@@ -460,8 +459,8 @@ function Row({
   /** What hovering says, when the label is a shortening of something longer. */
   title?: string;
   count?: number;
-  /** A mark after the count, where the count means something specific. */
-  countMark?: string;
+  /** Words in place of a count, for a row that has something to say only sometimes. */
+  countLabel?: string;
   active: boolean;
   onClick: () => void;
   dim?: boolean;
@@ -484,8 +483,7 @@ function Row({
       <Icon className={cn("size-4 shrink-0", iconClassName)} />
       <span className="truncate">{label}</span>
       <span className="ml-auto shrink-0 text-xs tabular-nums">
-        {count}
-        {countMark && ` ${countMark}`}
+        {countLabel ?? count}
       </span>
     </button>
   );
