@@ -15,6 +15,8 @@ pub struct Scene {
     pub tempo: u16,
     /// Scene level (0..127).
     pub level: u8,
+    /// Scene icon colour, as stored (`Scene_Color`).
+    pub color: u8,
     pub zones: Vec<Zone>,
     /// Keyboard switch groups the scene actually configures.
     ///
@@ -401,6 +403,7 @@ mod zone_state_tests {
             comment: String::new(),
             tempo: 12000,
             level: 100,
+            color: 0,
             zones,
             groups,
         }

@@ -142,6 +142,9 @@ pub fn read_scenes(raw: &Raw) -> Result<Vec<Scene>> {
                 level: common
                     .and_then(|b| b.read(record, "Scene_Level"))
                     .unwrap_or(0) as u8,
+                color: common
+                    .and_then(|b| b.read(record, "Scene_Color"))
+                    .unwrap_or(0) as u8,
                 zones: read_zones(record, Some(&resolver))?,
                 groups: read_keyboard_groups(record),
             })

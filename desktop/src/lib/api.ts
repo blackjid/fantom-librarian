@@ -107,6 +107,8 @@ export interface SceneDetail {
   kind: "scene";
   bpm: number;
   level: number;
+  /** Scene icon colour 0..15 (panel colours 1..16); absent on rows not yet rescanned. */
+  color?: number | null;
   active_zones: number;
   zones: ZoneDetail[];
   engines: string[];

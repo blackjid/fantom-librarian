@@ -396,6 +396,7 @@ mod tests {
         let scene = SceneDetail {
             bpm: 120.0,
             level: 100,
+            color: None,
             active_zones: 1,
             zones,
             engines: Vec::new(),

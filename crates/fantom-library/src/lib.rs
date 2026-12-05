@@ -300,6 +300,7 @@ mod tests {
         let stored = crate::model::SceneDetail {
             bpm: 120.0,
             level: 100,
+            color: None,
             active_zones: 2,
             zones: Vec::new(),
             engines: Vec::new(),
@@ -744,6 +745,50 @@ mod tests {
         assert_eq!(rescan::scene_names(&ws).unwrap(), 0);
     }
 
+    /// A catalog written before scenes kept their icon colour gets it from the source file.
+    #[test]
+    fn scene_colour_is_filled_in_for_an_older_catalog() {
+        let dir = fixtures();
+        let (_tmp, mut ws) = workspace();
+        let Ok(report) = import(&mut ws, &[dir], &SourceInfo::default()) else {
+            eprintln!("skipping: no .svd/.svz fixtures committed");
+            return;
+        };
+        assert!(report.scenes_added > 0);
+        let (id, fresh): (i64, String) = ws
+            .db()
+            .query_row(
+                "SELECT id, detail FROM assets WHERE kind = 'scene' LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&fresh).unwrap();
+        let color = v["color"].as_u64().expect("import stores the colour");
+        assert!(color <= 15);
+
+        let mut old = v.clone();
+        old.as_object_mut().unwrap().remove("color");
+        ws.db()
+            .execute(
+                "UPDATE assets SET detail = ?1 WHERE id = ?2",
+                (old.to_string(), id),
+            )
+            .unwrap();
+        ws.db()
+            .execute("DELETE FROM meta WHERE key = 'naming'", [])
+            .unwrap();
+        assert_eq!(rescan::scene_names(&ws).unwrap(), 1);
+        let after: String = ws
+            .db()
+            .query_row("SELECT detail FROM assets WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let after: serde_json::Value = serde_json::from_str(&after).unwrap();
+        assert_eq!(after["color"].as_u64(), Some(color));
+    }
+
     /// A committed scene that names a built-in sound links to the seeded row, by address alone.
     #[test]
     fn a_factory_zone_links_exactly_to_its_seeded_tone() {
@@ -842,6 +887,7 @@ mod tests {
         let scene = SceneDetail {
             bpm: 120.0,
             level: 100,
+            color: None,
             active_zones: 3,
             zones: vec![
                 zone(1, 3, "Warm Pad"),

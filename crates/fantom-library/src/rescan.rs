@@ -26,7 +26,8 @@ use crate::Result;
 ///    the extractor — `TR-808`, `FUTURE BRASS`, `1981 Hammer Lead`, `2080`.
 /// 3. Every expansion a FANTOM-6 could be asked for: all fifteen `EXZ`, `EXSN04`, the VTW presets,
 ///    and the MODEL banks under their panel-confirmed labels.
-pub const NAMING_REVISION: u32 = 3;
+/// 4. The scene icon colour, which the detail did not hold.
+pub const NAMING_REVISION: u32 = 4;
 
 /// Give every `MODEL` and `ACB` tone the model selector its record carries.
 ///

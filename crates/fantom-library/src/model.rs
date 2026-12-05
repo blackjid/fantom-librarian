@@ -185,6 +185,10 @@ impl AssetDetail {
 pub struct SceneDetail {
     pub bpm: f32,
     pub level: u8,
+    /// Scene icon colour, 0..=15 (the panel's colours 1..=16). Absent on rows written before it
+    /// was read; [`crate::rescan::scene_names`] fills it.
+    #[serde(default)]
+    pub color: Option<u8>,
     /// Zones with their KBD switch on.
     pub active_zones: usize,
     pub zones: Vec<ZoneDetail>,
