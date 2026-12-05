@@ -5,9 +5,9 @@
 # rust-toolchain.toml: the environment variable wins over that file, so only one of them can be
 # the answer.
 [tools]
-node = "26.13.0"
-pnpm = "12.18.0"
-rust = { version = "1.99.1", components = "rustfmt,clippy" }
+node = "26.14.0"
+pnpm = "12.26.0"
+rust = { version = "1.100.1", components = "rustfmt,clippy" }
 
 # `mise run <task>`, or `mise tasks` to list them. `check` runs CI's checks, plus the private
 # corpus when present.
