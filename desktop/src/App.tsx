@@ -8,6 +8,7 @@ import {
   onMenu,
   type Asset,
   type ImportReport,
+  type Song,
   type Source,
   type WorkspaceInfo,
   type ZoneLink,
@@ -33,6 +34,14 @@ import { cn } from "@/lib/utils";
 import { plural } from "@/lib/format";
 import { isTyping, shortcutFree } from "@/lib/keys";
 
+/** Where a scene jump left from, so Back can return to it. */
+interface Spot {
+  sceneId: number;
+  zone: number | null;
+  search: string;
+  sourceId: number | null;
+}
+
 /** The three columns, left to right: a scene leads to its zones, a zone to its tone. */
 type Column = "scenes" | "zones" | "tone";
 
@@ -44,6 +53,13 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [sourceId, setSourceId] = useState<number | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
+  /** Scenes per import, for the From menu. */
+  const [sourceCounts, setSourceCounts] = useState<Record<number, number>>({});
+  /** Every song, only to say why a scene matched a search. */
+  const [songs, setSongs] = useState<Song[]>([]);
+  /** A scene opened by a jump stays selected even when the search hides it, until the search changes. */
+  const [pinned, setPinned] = useState<number | null>(null);
+  const trail = useRef<Spot[]>([]);
   const [scenes, setScenes] = useState<Asset[]>([]);
   /** The scenes of the chosen import, when one is chosen; otherwise the library's own count. */
   const [sourceScenes, setSourceScenes] = useState(0);
@@ -82,6 +98,8 @@ export default function App() {
     setSearch("");
     setSourceId(null);
     setScenes([]);
+    setPinned(null);
+    trail.current = [];
     setLoadedFor("");
     choose(null);
     setColumn("scenes");
@@ -161,7 +179,14 @@ export default function App() {
   const reloadMeta = useCallback(async () => {
     if (!workspace) return;
     try {
-      const [nextSources, stats] = await Promise.all([api.listSources(), api.getStats()]);
+      const [nextSources, stats, nextSongs] = await Promise.all([
+        api.listSources(),
+        api.getStats(),
+        api.listSongs().catch(() => []),
+      ]);
+      const counts = await Promise.all(nextSources.map((s) => api.countAssets({ source_id: s.id })));
+      setSourceCounts(Object.fromEntries(nextSources.map((s, i) => [s.id, counts[i]!.scenes])));
+      setSongs(nextSongs);
       setSources(nextSources);
       setWorkspace((current) => (current ? { ...current, stats } : current));
     } catch (e) {
@@ -206,8 +231,10 @@ export default function App() {
   // describe something the list does not show. Only fresh rows are judged.
   useEffect(() => {
     if (loading || loadedFor !== queryKey) return;
-    if (scene && !scenes.some((a) => a.id === scene.id)) choose(scenes[0] ?? null);
-  }, [scenes, loading, loadedFor, queryKey, scene?.id, choose]);
+    if (scene && scene.id !== pinned && !scenes.some((a) => a.id === scene.id)) {
+      choose(scenes[0] ?? null);
+    }
+  }, [scenes, loading, loadedFor, queryKey, scene?.id, pinned, choose]);
 
   // The zones' tone links, for the rows and for the tone pane.
   useEffect(() => {
@@ -254,6 +281,13 @@ export default function App() {
       if (command && event.key.toLowerCase() === "f" && (!typing || event.target === searchRef.current)) {
         event.preventDefault();
         finding.current();
+      } else if (
+        !typing &&
+        trail.current.length > 0 &&
+        ((event.key === "[" && command) || (event.key === "ArrowLeft" && event.altKey && !event.metaKey && !event.ctrlKey))
+      ) {
+        event.preventDefault();
+        void backing.current();
       } else if (event.key === "/" && !command && !event.altKey && !typing) {
         event.preventDefault();
         finding.current();
@@ -263,22 +297,40 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [workspace?.path]);
 
-  /** To a scene and one of its zones, from a tone's Used in list. */
+  /** To a scene and one of its zones. The search and import stay as they are. */
+  const jump = async (sceneId: number, at: number | null) => {
+    const asset = await api.getAsset(sceneId);
+    setPinned(sceneId);
+    choose(asset, at ?? undefined);
+    setPicking(false);
+    go("zones");
+  };
+
+  /** From a tone's Used in list: remember where this came from. */
   const openScene = async (sceneId: number, at: number) => {
     try {
-      const asset = await api.getAsset(sceneId);
-      // A search or import that hides the scene would swap it for another one.
-      if (!scenes.some((a) => a.id === sceneId)) {
-        setSearch("");
-        setSourceId(null);
-      }
-      choose(asset, at);
-      setPicking(false);
-      go("zones");
+      const from = scene && { sceneId: scene.id, zone, search, sourceId };
+      await jump(sceneId, at);
+      if (from) trail.current.push(from);
     } catch (e) {
       setError(message(e));
     }
   };
+
+  /** ⌘[ or Alt+←: back to the scene and zone a jump left. */
+  const back = async () => {
+    const spot = trail.current.pop();
+    if (!spot) return;
+    try {
+      setSearch(spot.search);
+      setSourceId(spot.sourceId);
+      await jump(spot.sceneId, spot.zone);
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  const backing = useRef(back);
+  backing.current = back;
 
   const browse = () => {
     if (zoneDetail) setPicking(true);
@@ -301,6 +353,14 @@ export default function App() {
   }
 
   const source = sources.find((s) => s.id === sourceId);
+  // A jump to a scene the search hides still shows it, so the list agrees with the zones.
+  const shown =
+    scene && scene.id === pinned && !scenes.some((a) => a.id === scene.id) ? [scene, ...scenes] : scenes;
+  const total = sourceId === null ? workspace.stats.scenes : sourceScenes;
+  /** A column the user clicked in empty space of takes focus itself, so keys keep working. */
+  const claim = (to: Column) => (event: React.FocusEvent) => {
+    if (event.target === event.currentTarget) go(to);
+  };
   const frame =
     "group/col surface flex min-h-0 flex-col overflow-hidden rounded-2xl bg-panel transition-colors data-[focused=true]:border-primary/60";
 
@@ -338,7 +398,7 @@ export default function App() {
                 <Settings2 />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuGroup>
                 <DropdownMenuItem onSelect={() => void revealItemInDir(workspace.path)}>
                   <FolderOpen />
@@ -388,11 +448,14 @@ export default function App() {
       <div className="scroll-region-x flex min-h-0 flex-1 gap-2 overflow-x-auto px-2 pb-1.5">
         <section
           data-focused={column === "scenes"}
+          tabIndex={-1}
+          onFocus={claim("scenes")}
           onFocusCapture={() => setColumn("scenes")}
-          className={cn(frame, "w-80 shrink-0")}
+          className={cn(frame, "w-80 shrink-0 outline-none")}
         >
           <AssetList
-            assets={scenes}
+            assets={shown}
+            songs={songs}
             loading={loading}
             selectedId={scene?.id ?? null}
             onSelect={(asset) => choose(asset)}
@@ -402,12 +465,18 @@ export default function App() {
               go("zones");
             }}
             search={search}
-            onSearch={setSearch}
+            onSearch={(value) => {
+              setPinned(null);
+              setSearch(value);
+            }}
             onEscape={() => (sceneList.current ?? searchRef.current)?.[sceneList.current ? "focus" : "blur"]()}
             title="Scenes"
-            total={sourceId === null ? workspace.stats.scenes : sourceScenes}
+            total={total}
             narrowed={sourceId !== null}
-            onClearFilters={() => setSourceId(null)}
+            onClearFilters={() => {
+              setPinned(null);
+              setSourceId(null);
+            }}
             searchRef={searchRef}
             listRef={sceneList}
             searchPlaceholder="Search scenes, zone tones…"
@@ -432,18 +501,39 @@ export default function App() {
                     <ChevronDown data-icon="inline-end" />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="max-h-80 overflow-y-auto">
+                <DropdownMenuContent align="start" className="max-h-80 w-72 overflow-y-auto">
                   <DropdownMenuGroup>
-                    <DropdownMenuItem onSelect={() => setSourceId(null)}>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setPinned(null);
+                        setSourceId(null);
+                      }}
+                    >
                       {sourceId === null && <Check />}
                       All imports
+                      <span className="ml-auto pl-3 text-xs text-muted-foreground tabular-nums">
+                        {plural(workspace.stats.scenes, "scene")}
+                      </span>
                     </DropdownMenuItem>
-                    {sources.map((s) => (
-                      <DropdownMenuItem key={s.id} onSelect={() => setSourceId(s.id)}>
-                        {sourceId === s.id && <Check />}
-                        {s.name}
-                      </DropdownMenuItem>
-                    ))}
+                    {sources.map((s) => {
+                      const count = sourceCounts[s.id] ?? 0;
+                      return (
+                        <DropdownMenuItem
+                          key={s.id}
+                          disabled={count === 0 && sourceId !== s.id}
+                          onSelect={() => {
+                            setPinned(null);
+                            setSourceId(s.id);
+                          }}
+                        >
+                          {sourceId === s.id && <Check />}
+                          <span className="truncate">{s.name}</span>
+                          <span className="ml-auto pl-3 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+                            {count === 0 ? "no scenes" : plural(count, "scene")}
+                          </span>
+                        </DropdownMenuItem>
+                      );
+                    })}
                   </DropdownMenuGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -453,8 +543,10 @@ export default function App() {
 
         <section
           data-focused={column === "zones"}
+          tabIndex={-1}
+          onFocus={claim("zones")}
           onFocusCapture={() => setColumn("zones")}
-          className={cn(frame, "@container min-w-[18rem] flex-1")}
+          className={cn(frame, "@container min-w-[18rem] flex-1 outline-none")}
         >
           <ZoneColumn
             scene={scene}
@@ -471,8 +563,10 @@ export default function App() {
         <section
           ref={toneColumn}
           data-focused={column === "tone"}
+          tabIndex={-1}
+          onFocus={claim("tone")}
           onFocusCapture={() => setColumn("tone")}
-          className={cn(frame, "w-[22rem] shrink-0")}
+          className={cn(frame, "w-[24rem] shrink-0 outline-none")}
         >
           <TonePane
             scene={scene}
@@ -486,7 +580,9 @@ export default function App() {
       </div>
 
       <footer className="flex h-6 shrink-0 items-center justify-end gap-1 pr-3 pl-3 text-[11px] tabular-nums text-muted-foreground">
-        <span>{plural(workspace.stats.scenes, "scene")}</span>
+        <span>
+          {shown.length === total ? plural(total, "scene") : `${shown.length} of ${plural(total, "scene")}`}
+        </span>
         <span>·</span>
         <span>{plural(workspace.stats.tones, "tone")}</span>
         <span>·</span>
@@ -496,6 +592,7 @@ export default function App() {
       {picking && zoneDetail && (
         <TonePicker
           zone={zoneDetail}
+          toneId={links[zoneDetail.number]?.confidence === "unresolved" ? null : (links[zoneDetail.number]?.tone_id ?? null)}
           onClose={() => {
             setPicking(false);
             go("zones");
