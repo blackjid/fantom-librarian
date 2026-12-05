@@ -1,6 +1,26 @@
-import { useEffect, useState } from "react";
-import { AlertTriangle, Archive, Check, Package, Pencil, Plus, Tag as TagIcon, X } from "lucide-react";
-import { api, message, type Asset, type SceneDetail, type ZoneState } from "@/lib/api";
+import { Fragment, useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  Archive,
+  ArrowUpRight,
+  Check,
+  Copy,
+  Package,
+  Pencil,
+  Plus,
+  Tag as TagIcon,
+  X,
+} from "lucide-react";
+import {
+  api,
+  message,
+  type Asset,
+  type ExpansionEntry,
+  type SceneDetail,
+  type ZoneDetail,
+  type ZoneLink,
+  type ZoneState,
+} from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,9 +38,17 @@ import { date, note, pan, plural, range, signed } from "@/lib/format";
 export function AssetDetail({
   asset,
   onChanged,
+  onOpenTone,
+  onOpenScene,
+  focusZone,
 }: {
   asset: Asset;
   onChanged: () => void;
+  /** Open a tone in the explorer, remembering the zone it was opened from. */
+  onOpenTone: (toneId: number, zone?: number) => void;
+  onOpenScene: (sceneId: number, zone?: number) => void;
+  /** A zone to bring to the eye, when the pane was reached by coming back to it. */
+  focusZone?: number | null;
 }) {
   const [error, setError] = useState<string | null>(null);
 
@@ -34,10 +62,13 @@ export function AssetDetail({
         </Alert>
       )}
 
-      <Tabs defaultValue="overview" className="flex min-h-0 flex-1 flex-col">
+      <Tabs
+        defaultValue={asset.detail.kind === "scene" ? "zones" : "overview"}
+        className="flex min-h-0 flex-1 flex-col"
+      >
         <TabsList className="mx-4">
-          <TabsTrigger value="overview">Overview</TabsTrigger>
           {asset.detail.kind === "scene" && <TabsTrigger value="zones">Zones</TabsTrigger>}
+          <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="sources">
             Sources
             <Badge variant="secondary" className="ml-1.5 text-[10px]">
@@ -48,12 +79,22 @@ export function AssetDetail({
 
         <div className="scroll-region min-h-0 flex-1">
           <TabsContent value="overview" className="m-0 flex flex-col gap-5 p-4">
-            <Overview asset={asset} onChanged={onChanged} onError={setError} />
+            <Overview
+              asset={asset}
+              onChanged={onChanged}
+              onError={setError}
+              onOpenScene={onOpenScene}
+            />
           </TabsContent>
 
           {asset.detail.kind === "scene" && (
             <TabsContent value="zones" className="m-0 p-4">
-              <Zones detail={asset.detail} />
+              <Zones
+                sceneId={asset.id}
+                detail={asset.detail}
+                onOpenTone={onOpenTone}
+                focusZone={focusZone ?? null}
+              />
             </TabsContent>
           )}
 
@@ -217,13 +258,17 @@ function Overview({
   asset,
   onChanged,
   onError,
+  onOpenScene,
 }: {
   asset: Asset;
   onChanged: () => void;
   onError: (error: string | null) => void;
+  onOpenScene: (sceneId: number, zone?: number) => void;
 }) {
   return (
     <>
+      {asset.detail.kind === "tone" && <UsedIn toneId={asset.id} onOpenScene={onOpenScene} />}
+
       <Tags asset={asset} onChanged={onChanged} onError={onError} />
 
       {asset.memo && (
@@ -462,8 +507,174 @@ const ZONE_STATE: Record<ZoneState, { label: string; hint: string; className: st
   },
 };
 
-function Zones({ detail }: { detail: SceneDetail }) {
+/** The scenes that play a tone, each a way back into the library. */
+function UsedIn({
+  toneId,
+  onOpenScene,
+}: {
+  toneId: number;
+  onOpenScene: (sceneId: number, zone?: number) => void;
+}) {
+  const [uses, setUses] = useState<{ scene: Asset; zones: number[] }[] | null>(null);
+  const [total, setTotal] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    setUses(null);
+    void (async () => {
+      const links = await api.scenesUsing(toneId);
+      const byScene = new Map<number, number[]>();
+      for (const link of links) byScene.set(link.scene_id, [...(byScene.get(link.scene_id) ?? []), link.zone]);
+      const shown = [...byScene].slice(0, SHOWN_SCENES);
+      const scenes = await Promise.all(shown.map(([id]) => api.getAsset(id)));
+      if (!live) return;
+      setTotal(byScene.size);
+      setUses(shown.map(([, zones], i) => ({ scene: scenes[i]!, zones })));
+    })().catch(() => live && setUses([]));
+    return () => {
+      live = false;
+    };
+  }, [toneId]);
+
+  return (
+    <Block title={`Used in ${plural(uses === null ? 0 : total, "scene")}`}>
+      {uses === null ? null : uses.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No scene plays this tone.</p>
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {uses.map(({ scene, zones }) => (
+            <li key={scene.id}>
+              <button
+                type="button"
+                onClick={() => onOpenScene(scene.id, zones[0])}
+                className="inline-flex items-center gap-1 text-sm underline-offset-2 hover:underline"
+              >
+                {scene.fantom_name}
+                <ArrowUpRight className="size-3.5 text-muted-foreground" />
+                <span className="text-xs text-muted-foreground">
+                  zone{zones.length === 1 ? "" : "s"} {zones.join(", ")}
+                </span>
+              </button>
+            </li>
+          ))}
+          {total > uses.length && (
+            <li className="text-xs text-muted-foreground">and {total - uses.length} more</li>
+          )}
+        </ul>
+      )}
+    </Block>
+  );
+}
+
+const SHOWN_SCENES = 50;
+
+/**
+ * A zone's tone as a way into the explorer. Only an exact link reads as the tone; a probable one
+ * carries `≈`, and an unresolved one shows the address the zone holds and no name at all.
+ */
+function ToneCell({
+  zone,
+  link,
+  absent,
+  onOpenTone,
+}: {
+  zone: ZoneDetail;
+  link: ZoneLink | undefined;
+  /** The scene's own file points at this slot but holds no tone there. */
+  absent: boolean;
+  onOpenTone: (toneId: number, zone: number) => void;
+}) {
+  if (!link) {
+    return (
+      <span className="block max-w-40 truncate" title={zone.tone}>
+        {zone.tone}
+      </span>
+    );
+  }
+  if (link.confidence === "unresolved" || link.tone_id === null) {
+    const address = `${zone.msb}/${zone.lsb}/${zone.pc}`;
+    return (
+      <span className="inline-flex items-center gap-1 text-muted-foreground">
+        <span title={absent ? "The tone is not in this file" : "No tone in the library at this address"}>
+          {address}
+        </span>
+        <button
+          type="button"
+          aria-label={`Copy address ${address}`}
+          title="Copy address"
+          className="rounded p-0.5 hover:text-foreground"
+          onClick={() => void navigator.clipboard?.writeText(address)}
+        >
+          <Copy className="size-3" />
+        </button>
+      </span>
+    );
+  }
+  const probable = link.confidence === "probable";
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenTone(link.tone_id!, zone.number)}
+      title={probable ? "Matched by name; it may not be the tone this zone plays" : "Open in the tone explorer"}
+      className="inline-flex max-w-40 items-center gap-1 underline-offset-2 hover:underline"
+    >
+      {probable && <span className="text-muted-foreground">≈</span>}
+      <span className="truncate">{zone.tone}</span>
+      <ArrowUpRight className="size-3 shrink-0 text-muted-foreground" />
+    </button>
+  );
+}
+
+function Zones({
+  sceneId,
+  detail,
+  onOpenTone,
+  focusZone,
+}: {
+  sceneId: number;
+  detail: SceneDetail;
+  onOpenTone: (toneId: number, zone: number) => void;
+  focusZone: number | null;
+}) {
   const { zones, groups } = detail;
+  const [links, setLinks] = useState<Record<number, ZoneLink>>({});
+  const [expansions, setExpansions] = useState<ExpansionEntry[]>([]);
+
+  useEffect(() => {
+    let live = true;
+    setLinks({});
+    api
+      .zoneLinksForScene(sceneId)
+      .then((found) => live && setLinks(Object.fromEntries(found.map((l) => [l.zone, l]))))
+      .catch(() => {});
+    api
+      .listExpansions()
+      .then((found) => live && setExpansions(found))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [sceneId]);
+
+  // What a zone waits on, said where the zone is: an expansion that is not loaded.
+  const waitingOn = (zone: ZoneDetail) => {
+    if (zone.state === "unused") return null;
+    const entry = expansions.find((e) => e.code === zone.bank);
+    if (!entry || entry.state === "loaded") return null;
+    return entry.state === "owned"
+      ? `needs ${entry.code} · owned, not loaded → load it in Expansions`
+      : `needs ${entry.code} · not owned`;
+  };
+  // A tone the file itself bundles is no warning; only one it points at and does not hold is.
+  const absent = (zone: ZoneDetail) =>
+    detail.requirements.user_tones.some(
+      (tone) =>
+        !tone.present &&
+        tone.address.msb === zone.msb &&
+        tone.address.lsb === zone.lsb &&
+        tone.address.pc === zone.pc,
+    );
+
   return (
     <div className="flex flex-col gap-4">
       {groups.length > 0 && (
@@ -508,13 +719,14 @@ function Zones({ detail }: { detail: SceneDetail }) {
         </thead>
         <tbody className="font-mono">
           {zones.map((zone) => (
+            <Fragment key={zone.number}>
             <tr
-              key={zone.number}
               className={cn(
                 // An unused zone still holds real values, so it stays legible: `muted-foreground`
                 // against `foreground` is hierarchy enough without a second opacity layer.
                 "border-t",
                 zone.state === "unused" ? "text-muted-foreground" : "text-foreground",
+                focusZone === zone.number && "bg-accent/60",
               )}
             >
               <td className="px-2 py-1 tabular-nums">{zone.number}</td>
@@ -531,8 +743,13 @@ function Zones({ detail }: { detail: SceneDetail }) {
               <td className={cn("px-2 py-1 whitespace-nowrap", zone.bank === "USER" && "text-tone")}>
                 {zone.bank}
               </td>
-              <td className="max-w-40 truncate px-2 py-1" title={zone.tone}>
-                {zone.tone}
+              <td className="px-2 py-1">
+                <ToneCell
+                  zone={zone}
+                  link={links[zone.number]}
+                  absent={absent(zone)}
+                  onOpenTone={onOpenTone}
+                />
               </td>
               <td className="px-2 py-1 whitespace-nowrap">
                 {note(zone.key_low)}–{note(zone.key_high)}
@@ -547,6 +764,15 @@ function Zones({ detail }: { detail: SceneDetail }) {
               <td className="px-2 py-1 tabular-nums">{zone.midi_channel}</td>
               <td className="px-2 py-1">{zone.arpeggio ? "on" : "—"}</td>
             </tr>
+            {waitingOn(zone) && (
+              <tr className="font-sans text-muted-foreground">
+                <td />
+                <td colSpan={13} className="px-2 pb-1.5 text-[11px]">
+                  {waitingOn(zone)}
+                </td>
+              </tr>
+            )}
+            </Fragment>
           ))}
         </tbody>
         </table>
