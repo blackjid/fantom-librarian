@@ -14,7 +14,7 @@ export function overlayOpen(): boolean {
   // The library list is itself a listbox that is always there; it is not a popup.
   return (
     document.querySelector(
-      "[role=dialog], [role=alertdialog], [role=menu], [role=listbox]:not([data-main-list])",
+      "[role=dialog], [role=alertdialog], [role=menu]:not([data-state=closed]), [role=listbox]:not([data-main-list])",
     ) !== null
   );
 }

@@ -8,6 +8,10 @@ export function note(n: number): string {
   return `${name}${Math.floor(n / 12) - 1}`;
 }
 
+/** `35:Synth Brass` as Roland files it; the number only orders categories. */
+export const categoryName = (category: string) => category.replace(/^\d+:/, "");
+export const categoryOrder = (category: string) => Number.parseInt(category, 10) || 0;
+
 export function range(low: number, high: number): string {
   return low === high ? String(low) : `${low}–${high}`;
 }

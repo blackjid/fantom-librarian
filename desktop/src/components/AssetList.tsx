@@ -4,6 +4,7 @@ import { Search } from "lucide-react";
 import type { Asset, LoadState, Song } from "@/lib/api";
 import { neededCodes } from "@/components/ZoneColumn";
 import { matchNote } from "@/lib/needs";
+import { categoryName } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -24,7 +25,7 @@ export const LOAD_MARK: Record<LoadState, { mark: string; label: string; classNa
   loadable: {
     mark: "◐",
     label: "Needs an owned expansion loaded",
-    className: "text-amber-500",
+    className: "text-warn",
   },
   missing: {
     mark: "○",
@@ -49,18 +50,10 @@ export function zoneSummary(asset: Asset): string {
  */
 export function toneSummary(asset: Asset): string {
   if (asset.detail.kind !== "tone") return "";
-  if (asset.origin === "factory") {
-    return [asset.detail.engine, asset.detail.bank, asset.detail.category].filter(Boolean).join(" · ");
-  }
-  const source = asset.sources[0];
-  return [
-    source?.source_name,
-    asset.detail.engine,
-    asset.detail.category,
-    source && `slot ${source.slot + 1}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  // One shape for both: engine, then the bank or pack, then the category. Slots are for the preview.
+  const where = asset.origin === "factory" ? asset.detail.bank : asset.sources[0]?.source_name;
+  const category = asset.detail.category ? categoryName(asset.detail.category) : null;
+  return [asset.detail.engine, where, category].filter(Boolean).join(" · ");
 }
 
 
@@ -91,6 +84,7 @@ export function AssetList({
   songs = [],
   currentId,
   ring,
+  keepB,
 }: {
   assets: Asset[];
   loading: boolean;
@@ -124,6 +118,8 @@ export function AssetList({
   currentId?: number | null;
   /** Ring the list while it has focus, for a list that has no column frame around it. */
   ring?: boolean;
+  /** B is a shortcut here (browse similar tones), so it does not start a search. */
+  keepB?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const filtered = Boolean(search) || Boolean(narrowed);
@@ -171,7 +167,8 @@ export function AssetList({
       next = assets.length - 1;
     } else {
       // A printable key starts a search: the field takes it as typed.
-      if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      const reserved = keepB && (event.key === "b" || event.key === "B");
+      if (event.key.length === 1 && !reserved && !event.metaKey && !event.ctrlKey && !event.altKey) {
         searchRef.current?.focus();
       }
       return;
@@ -269,7 +266,7 @@ export function AssetList({
                     onClearFilters?.();
                   }}
                 >
-                  Clear filters
+                  {narrowed ? "Clear filters" : "Clear search"}
                 </Button>
               </EmptyContent>
             )}
@@ -372,7 +369,7 @@ function Row({
           {current && <span className="ml-auto shrink-0 text-xs text-tone">current</span>}
           {needs && (
             <span
-              className="ml-auto shrink-0 text-xs text-amber-500"
+              className="ml-auto shrink-0 text-xs text-warn"
               title={`Needs expansion: ${needs}`}
             >
               ⚠ {needs}

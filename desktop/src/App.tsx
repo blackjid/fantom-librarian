@@ -231,8 +231,11 @@ export default function App() {
   // describe something the list does not show. Only fresh rows are judged.
   useEffect(() => {
     if (loading || loadedFor !== queryKey) return;
-    if (scene && scene.id !== pinned && !scenes.some((a) => a.id === scene.id)) {
-      choose(scenes[0] ?? null);
+    // Nothing selected (an empty result just ended) also takes the first scene.
+    if (scenes[0] && (!scene || (scene.id !== pinned && !scenes.some((a) => a.id === scene.id)))) {
+      choose(scenes[0]);
+    } else if (scene && scene.id !== pinned && !scenes.some((a) => a.id === scene.id)) {
+      choose(null);
     }
   }, [scenes, loading, loadedFor, queryKey, scene?.id, pinned, choose]);
 
@@ -270,6 +273,8 @@ export default function App() {
   }, [workspace?.path]);
 
   // Global keys: / and ⌘F find. Neither fires in another text field or behind a popup.
+  const zoneRef = useRef(zoneDetail);
+  zoneRef.current = zoneDetail;
   const finding = useRef(find);
   finding.current = find;
   useEffect(() => {
@@ -288,6 +293,12 @@ export default function App() {
       ) {
         event.preventDefault();
         void backing.current();
+      } else if ((event.key === "b" || event.key === "B") && !command && !event.altKey && !typing) {
+        // Browse similar tones for the selected zone, from any column.
+        if (zoneRef.current) {
+          event.preventDefault();
+          setPicking(true);
+        }
       } else if (event.key === "/" && !command && !event.altKey && !typing) {
         event.preventDefault();
         finding.current();
@@ -479,6 +490,7 @@ export default function App() {
             }}
             searchRef={searchRef}
             listRef={sceneList}
+            keepB={zoneDetail !== null}
             searchPlaceholder="Search scenes, zone tones…"
             label="Scenes"
             empty={
