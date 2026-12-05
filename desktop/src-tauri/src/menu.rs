@@ -21,10 +21,6 @@ pub const CLOSE_LIBRARY: &str = "close-library";
 pub const IMPORT: &str = "import";
 pub const REVEAL_LIBRARY: &str = "reveal-library";
 pub const FIND: &str = "find";
-pub const VIEW_LIBRARY: &str = "view-library";
-pub const VIEW_EXPLORER: &str = "view-explorer";
-pub const VIEW_SONGS: &str = "view-songs";
-pub const VIEW_EXPANSIONS: &str = "view-expansions";
 
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let about = AboutMetadata {
@@ -101,26 +97,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         app,
         "View",
         true,
-        &[
-            &MenuItem::with_id(app, VIEW_LIBRARY, "Scenes", true, Some("CmdOrCtrl+1"))?,
-            &MenuItem::with_id(
-                app,
-                VIEW_EXPLORER,
-                "Tone Explorer",
-                true,
-                Some("CmdOrCtrl+2"),
-            )?,
-            &MenuItem::with_id(app, VIEW_SONGS, "Songs", true, Some("CmdOrCtrl+3"))?,
-            &MenuItem::with_id(
-                app,
-                VIEW_EXPANSIONS,
-                "Expansions",
-                true,
-                Some("CmdOrCtrl+4"),
-            )?,
-            &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::fullscreen(app, None)?,
-        ],
+        &[&PredefinedMenuItem::fullscreen(app, None)?],
     )?;
 
     let window_menu = Submenu::with_items(
@@ -146,15 +123,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 pub fn on_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
     if matches!(
         id,
-        OPEN_LIBRARY
-            | CLOSE_LIBRARY
-            | IMPORT
-            | REVEAL_LIBRARY
-            | FIND
-            | VIEW_LIBRARY
-            | VIEW_EXPLORER
-            | VIEW_SONGS
-            | VIEW_EXPANSIONS
+        OPEN_LIBRARY | CLOSE_LIBRARY | IMPORT | REVEAL_LIBRARY | FIND
     ) {
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.emit("menu", id);

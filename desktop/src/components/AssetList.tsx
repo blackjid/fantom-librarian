@@ -1,11 +1,10 @@
 import { useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowLeft, Disc3, Search, X } from "lucide-react";
-import type { Asset, LoadInfo, LoadState, Song } from "@/lib/api";
-import { blockingLabel, infoOf, matchNote } from "@/lib/needs";
+import { Search } from "lucide-react";
+import type { Asset, LoadState } from "@/lib/api";
+import { matchNote } from "@/lib/needs";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -17,15 +16,6 @@ import {
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { plural } from "@/lib/format";
-
-/** What the user actually narrowed by, so the empty state can name it back to them. */
-function describeFilter(search: string, tags: string[]): string {
-  const parts = [];
-  if (search) parts.push(`“${search}”`);
-  if (tags.length > 0) parts.push(tags.map((t) => `#${t}`).join(" "));
-  return parts.join(" + ");
-}
 
 /** The load mark on a scene row: plays, needs an owned expansion loaded, or needs one not owned. */
 export const LOAD_MARK: Record<LoadState, { mark: string; label: string; className: string }> = {
@@ -56,7 +46,7 @@ export function zoneSummary(asset: Asset): string {
  * What tells one tone from another of the same name: a built-in sound by its bank, one from a file
  * by the pack it came in and where it sat there.
  */
-function toneSummary(asset: Asset): string {
+export function toneSummary(asset: Asset): string {
   if (asset.detail.kind !== "tone") return "";
   if (asset.origin === "factory") {
     return [asset.detail.engine, asset.detail.bank, asset.detail.category].filter(Boolean).join(" · ");
@@ -72,96 +62,63 @@ function toneSummary(asset: Asset): string {
     .join(" · ");
 }
 
+
 /**
- * The middle pane: scenes in the library, tones in the explorer. Each view fills it with one
- * kind, so this list never mixes them and every row means the same thing.
+ * A searchable, virtualized list of one kind of asset: the scenes column, and the tone picker.
+ * The caller owns focus, through the two refs, and the selection.
  */
 export function AssetList({
-  width,
   assets,
   loading,
   selectedId,
   onSelect,
+  onEnter,
+  openOnClick,
   search,
   onSearch,
-  activeTags,
-  onClearTag,
+  onEscape,
   title,
   total,
-  onClearScope,
   narrowed,
   onClearFilters,
-  songs,
-  subtitle,
   searchRef,
-  focusAsk,
-  loadInfo,
-  useCounts,
-  onBack,
-  backLabel,
+  listRef,
   searchPlaceholder = "Search names and notes…",
-  emptyExtra,
+  label,
+  empty,
   banner,
 }: {
-  /** Dragged by the shell, which owns the bounds. */
-  width: number;
   assets: Asset[];
   loading: boolean;
   selectedId: number | null;
   onSelect: (asset: Asset) => void;
+  /** Enter or → on a row, which is also a click when `openOnClick` is set. */
+  onEnter?: (asset: Asset) => void;
+  openOnClick?: boolean;
   search: string;
   onSearch: (value: string) => void;
-  activeTags: string[];
-  onClearTag: (tag: string) => void;
+  /** Escape in the search field, after it has cleared the text. */
+  onEscape?: () => void;
   title: string;
-  /** The scope's own count of this kind, to read the shown count against. */
+  /** The count the shown one is read against. */
   total?: number;
-  /** Set when a source or file limits the list: shows a way to let it go. */
-  onClearScope?: () => void;
-  /** Any filter beyond search and tags is on. */
-  narrowed: boolean;
-  onClearFilters: () => void;
-  songs: Song[];
-  subtitle?: string;
-  /** Lets the Find menu item put the caret in the search box. */
-  searchRef?: React.RefObject<HTMLInputElement | null>;
-  /** A change in either count asks for focus: the list after a hop, the search after a view switch. */
-  focusAsk?: { list: number; search: number };
-  /** Rows show their mark and the expansion they wait on from here. */
-  loadInfo: Record<number, LoadInfo>;
-  /** Tone rows show how many scenes play them from here. */
-  useCounts?: Record<number, number>;
-  onBack?: () => void;
-  backLabel?: string;
+  /** Something besides the search is narrowing the list. */
+  narrowed?: boolean;
+  onClearFilters?: () => void;
+  searchRef: React.RefObject<HTMLInputElement | null>;
+  listRef: React.RefObject<HTMLUListElement | null>;
   searchPlaceholder?: string;
-  /** Shown in the empty state when nothing is filtering the list. */
-  emptyExtra?: React.ReactNode;
-  /** A line under the title, e.g. the tones a source holds that this list does not show. */
+  /** Names the list for assistive technology. */
+  label: string;
+  /** Replaces the empty state's words when a narrowing explains it. */
+  empty?: { title: string; description?: string };
+  /** Under the search field: a source menu, or the picker's chips. */
   banner?: React.ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
-  const filtered = Boolean(search) || activeTags.length > 0 || narrowed;
+  const filtered = Boolean(search) || Boolean(narrowed);
   /** Set while the arrows walk the list, so the row stays at the edge instead of jumping to the middle. */
   const stepping = useRef(false);
-
-  const wantList = useRef(false);
-  useEffect(() => {
-    if (focusAsk?.list) wantList.current = true;
-  }, [focusAsk?.list]);
-  // Rows may arrive after the ask does, so every render gets to honour it.
-  useEffect(() => {
-    if (wantList.current && listRef.current) {
-      listRef.current.focus();
-      wantList.current = false;
-    }
-  });
-  useEffect(() => {
-    if (focusAsk?.search) {
-      searchRef?.current?.focus();
-      searchRef?.current?.select();
-    }
-  }, [focusAsk?.search]);
 
   // A whole backup is a couple of thousand sounds. Only the visible slice is in the DOM, which is
   // what keeps this list scrolling at the same speed however big the library gets.
@@ -192,11 +149,10 @@ export function AssetList({
     if (step !== undefined) {
       next = index < 0 ? (step > 0 ? 0 : assets.length - 1) : index + step;
     } else if (event.key === "Enter" || event.key === "ArrowRight") {
-      // On into the detail pane: a scene's zones, when it has them.
-      const zone = document.querySelector<HTMLElement>("[data-zone-row][tabindex='0']");
-      if (zone) {
+      const current = assets[index];
+      if (current && onEnter) {
         event.preventDefault();
-        zone.focus();
+        onEnter(current);
       }
       return;
     } else if (event.key === "Home") {
@@ -206,7 +162,7 @@ export function AssetList({
     } else {
       // A printable key starts a search: the field takes it as typed.
       if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        searchRef?.current?.focus();
+        searchRef.current?.focus();
       }
       return;
     }
@@ -218,51 +174,22 @@ export function AssetList({
   }
 
   return (
-    // The panel's surface and corners belong to the wrapper, which holds the detail card too.
-    <div style={{ width }} className="flex h-full shrink-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-col p-3">
-        {onBack && (
-          <Button variant="ghost" size="sm" className="mb-1 -ml-2 self-start" onClick={onBack}>
-            <ArrowLeft data-icon="inline-start" />
-            <span className="truncate">{backLabel ?? "Back"}</span>
-          </Button>
-        )}
-        <div className="flex min-w-0 flex-col">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <h2 className="truncate text-sm font-medium" title={subtitle ?? title}>
-              {title}
-            </h2>
-            {onClearScope && (
-              <button
-                type="button"
-                onClick={onClearScope}
-                aria-label="Show everything"
-                title="Show everything"
-                className="shrink-0 rounded-full p-0.5 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3.5" />
-              </button>
-            )}
-            {loading && assets.length > 0 && <Spinner className="ml-auto size-3.5 shrink-0" />}
-            {total !== undefined && (
-              <span
-                className={cn(
-                  "shrink-0 text-xs text-muted-foreground tabular-nums",
-                  !(loading && assets.length > 0) && "ml-auto",
-                )}
-              >
-                {assets.length === total ? total : `${assets.length} of ${total}`}
-              </span>
-            )}
-          </div>
-          {subtitle && (
-            <span className="truncate text-xs text-muted-foreground" title={subtitle}>
-              {subtitle}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h2 className="truncate text-sm font-medium">{title}</h2>
+          {loading && assets.length > 0 && <Spinner className="ml-auto size-3.5 shrink-0" />}
+          {total !== undefined && (
+            <span
+              className={cn(
+                "shrink-0 text-xs text-muted-foreground tabular-nums",
+                !(loading && assets.length > 0) && "ml-auto",
+              )}
+            >
+              {assets.length === total ? total : `${assets.length} of ${total}`}
             </span>
           )}
         </div>
-
-        {banner}
 
         <div className="relative mt-2">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -271,6 +198,7 @@ export function AssetList({
             value={search}
             onChange={(e) => onSearch(e.target.value)}
             placeholder={searchPlaceholder}
+            aria-label={searchPlaceholder}
             className="pl-8"
             onKeyDown={(e) => {
               // Down out of the search field lands on the list without a mouse.
@@ -279,34 +207,16 @@ export function AssetList({
                 listRef.current?.focus();
                 if (!assets.some((a) => a.id === selectedId) && assets[0]) onSelect(assets[0]);
               }
-              // Escape drops the search and the field with it.
+              // Escape drops the search and hands focus on.
               if (e.key === "Escape") {
                 onSearch("");
-                e.currentTarget.blur();
+                onEscape?.();
               }
             }}
           />
         </div>
 
-        {/* Only the tag chips live here now; the kind is a place in the sidebar, not a filter. */}
-        {activeTags.length > 0 && (
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            {activeTags.map((tag) => (
-              <Badge key={tag} variant="secondary" className="gap-1">
-                {tag}
-                {/* The chip stays small; only the target grows to 24×24. */}
-                <button
-                  type="button"
-                  onClick={() => onClearTag(tag)}
-                  aria-label={`Clear ${tag}`}
-                  className="relative rounded-full after:absolute after:-inset-[6px] after:content-['']"
-                >
-                  <X className="size-3" />
-                </button>
-              </Badge>
-            ))}
-          </div>
-        )}
+        {banner}
       </div>
 
       <div
@@ -330,19 +240,13 @@ export function AssetList({
                 <Search />
               </EmptyMedia>
               <EmptyTitle>
-                {search || activeTags.length > 0
-                  ? `No results for ${describeFilter(search, activeTags)}`
-                  : filtered
-                    ? "Nothing here matches"
-                    : "Nothing here"}
+                {empty?.title ?? (search ? `No results for “${search}”` : "Nothing here")}
               </EmptyTitle>
               <EmptyDescription>
-                {filtered
-                  ? "Nothing matches."
-                  : "Import a pack or a backup to fill your library."}
+                {empty?.description ??
+                  (filtered ? "Nothing matches." : "Import a pack or a backup to fill your library.")}
               </EmptyDescription>
             </EmptyHeader>
-            {!filtered && emptyExtra && <EmptyContent>{emptyExtra}</EmptyContent>}
             {/* An empty result the user cannot leave is a dead end: the way out goes with it. */}
             {filtered && (
               <EmptyContent>
@@ -351,8 +255,7 @@ export function AssetList({
                   variant="outline"
                   onClick={() => {
                     onSearch("");
-                    for (const tag of activeTags) onClearTag(tag);
-                    onClearFilters();
+                    onClearFilters?.();
                   }}
                 >
                   Clear filters
@@ -366,7 +269,7 @@ export function AssetList({
             tabIndex={0}
             role="listbox"
             data-main-list
-            aria-label="Library"
+            aria-label={label}
             aria-activedescendant={selectedId ? `asset-${selectedId}` : undefined}
             onKeyDown={onKeyDown}
             style={{ height: virtual.getTotalSize() }}
@@ -385,14 +288,13 @@ export function AssetList({
                   offset={item.start}
                   asset={asset}
                   selected={asset.id === selectedId}
-                  load={infoOf(loadInfo, asset.id)}
-                  uses={useCounts ? (useCounts[asset.id] ?? 0) : undefined}
-                  matched={matchNote(asset, search, songs)}
+                  matched={matchNote(asset, search, [])}
                   onSelect={() => {
                     // Focus belongs to the list, not the row: one focus ring, and the arrows
                     // keep working after a click.
                     listRef.current?.focus();
                     onSelect(asset);
+                    if (openOnClick) onEnter?.(asset);
                   }}
                 />
               );
@@ -410,8 +312,6 @@ function Row({
   offset,
   asset,
   selected,
-  load,
-  uses,
   matched,
   onSelect,
 }: {
@@ -421,28 +321,12 @@ function Row({
   offset: number;
   asset: Asset;
   selected: boolean;
-  load: LoadInfo;
-  /** Scenes playing this tone; set on tone rows in the explorer. */
-  uses?: number;
   /** Why the row matched the search when its name did not. */
   matched: string;
   onSelect: () => void;
 }) {
-  // A scene says what it plays and whether it will; a tone says what it runs on and, in the
-  // explorer, how many scenes play it. The rest is a click away in the detail pane.
-  const summary =
-    matched ||
-    (asset.detail.kind === "scene"
-      ? zoneSummary(asset)
-      : toneSummary(asset));
-  // A tone says which expansion it lives in even when that plays; a scene only when it blocks.
-  const needs =
-    load.state !== "plays"
-      ? blockingLabel(load)
-      : asset.detail.kind === "tone"
-        ? (load.codes[0]?.code ?? "")
-        : "";
-  const mark = LOAD_MARK[load.state];
+  // A scene says what it plays; a tone says what it runs on. The rest is a column away.
+  const summary = matched || (asset.detail.kind === "scene" ? zoneSummary(asset) : toneSummary(asset));
 
   return (
     <li
@@ -459,67 +343,17 @@ function Row({
         onClick={onSelect}
         tabIndex={-1}
         className={cn(
-          // A row carries no kind mark of its own: the list is one kind at a time, and the
-          // sidebar already says which. Selection is a background, nothing more.
-          "flex w-full items-start gap-2 rounded-md px-2 py-1 text-left transition-colors outline-none",
-          selected ? "bg-accent" : "hover:bg-accent/50",
+          // Selection is a fill; the rail beside it appears only while this column has focus.
+          "flex w-full flex-col rounded-md px-2.5 py-1 text-left transition-colors outline-none",
+          selected
+            ? "bg-accent group-data-[focused=true]/col:shadow-[inset_2px_0_0_var(--primary)]"
+            : "hover:bg-accent/50",
           asset.archived_at && "opacity-50",
         )}
       >
-        {mark && (
-          <span
-            role="img"
-            aria-label={mark.label}
-            title={mark.label}
-            className={cn("mt-px shrink-0 text-sm leading-5", mark.className)}
-          >
-            {mark.mark}
-          </span>
-        )}
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-medium text-foreground">
-              {asset.fantom_name}
-            </span>
-            {asset.tags.map((tag) => (
-              <Badge key={tag} variant="secondary" className="shrink-0 text-[10px]">
-                {tag}
-              </Badge>
-            ))}
-            {uses !== undefined && (
-              <span
-                className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums"
-                title={`Played by ${plural(uses, "scene")}`}
-              >
-                {uses === 0 ? "unused" : `used in ${uses}`}
-              </span>
-            )}
-          </span>
-          {(summary || needs) && (
-            <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-              <span className="truncate">{summary}</span>
-              {needs && <span className="ml-auto shrink-0 font-mono text-[10px]">{needs}</span>}
-            </span>
-          )}
-        </span>
+        <span className="truncate text-sm font-medium text-foreground">{asset.fantom_name}</span>
+        {summary && <span className="truncate text-xs text-muted-foreground">{summary}</span>}
       </button>
     </li>
-  );
-}
-
-/** Nothing selected yet — the detail pane's resting state. */
-export function NoSelection() {
-  return (
-    <Empty className="h-full">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <Disc3 />
-        </EmptyMedia>
-        <EmptyTitle>Nothing selected</EmptyTitle>
-        <EmptyDescription>
-          Pick a scene or a tone to see its zones, where it came from, and what it needs.
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
   );
 }
