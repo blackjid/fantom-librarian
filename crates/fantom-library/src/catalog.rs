@@ -235,10 +235,17 @@ fn select(ws: &Workspace, query: &Query) -> Result<Vec<Asset>> {
 
 /// What each asset that names an expansion needs, and whether it plays as the inventory stands.
 ///
-/// Scenes and tones alike, by one rule. An asset that names no expansion is absent: it plays.
+/// Scenes and tones alike, by one rule, archived ones too: one can be opened from a song. An asset
+/// that names no expansion is absent: it plays.
 pub fn load_states(ws: &Workspace) -> Result<HashMap<i64, LoadInfo>> {
     let held = expansion_inventory(ws)?;
-    let assets = select(ws, &Query::default())?;
+    let assets = select(
+        ws,
+        &Query {
+            include_archived: true,
+            ..Default::default()
+        },
+    )?;
     Ok(assets
         .iter()
         .map(|asset| (asset.id, facet::load_info(asset, &held)))

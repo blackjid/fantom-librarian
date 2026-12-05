@@ -11,6 +11,7 @@ import {
   type ImportReport,
   type Facets,
   type KindCounts,
+  type LoadInfo,
   type LoadState,
   type Origin,
   type Query,
@@ -40,6 +41,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { fileLabel, plural } from "@/lib/format";
+import { infoOf } from "@/lib/needs";
 
 /** The two views that browse the catalog, each with its own filters and selection. */
 type Mode = "library" | "explorer";
@@ -54,8 +56,11 @@ interface Filters {
   origin: Origin | null;
   /** Explorer only. */
   usedBy: UsedBy;
-  /** Library only. */
   willLoad: LoadState | null;
+  /** Only what needs this expansion, set by following a link from the inventory. */
+  needsCode: string | null;
+  /** Archived assets are listed too: set when a link opens one. */
+  archived: boolean;
 }
 
 const NO_FILTERS: Filters = {
@@ -67,7 +72,12 @@ const NO_FILTERS: Filters = {
   origin: null,
   usedBy: "any",
   willLoad: null,
+  needsCode: null,
+  archived: false,
 };
+
+const NO_FACETS: Facets = { engines: [], models: [], origins: [], plays: [] };
+const NO_ROWS = { assets: [] as Asset[], facets: NO_FACETS };
 
 /** One step back: the view, what was selected in it, and the zone the hop started from. */
 interface Trail {
@@ -75,6 +85,8 @@ interface Trail {
   selectedId: number | null;
   zone?: number;
   label: string;
+  /** The filters as the hop found them, so Back puts them back. */
+  filters: Record<Mode, Filters>;
 }
 
 function backLabel(from: Asset | null, zone?: number): string {
@@ -108,12 +120,13 @@ export default function App() {
     },
     [mode],
   );
-  const { scope, search, type, bank, origin, usedBy, willLoad } = filters;
+  const { scope, search, type, bank, origin, usedBy, willLoad, needsCode, archived } = filters;
   const activeTags = filters.tags;
   /** Where Back goes: each hop from a zone to a tone, a tone to a scene, or a song to either. */
   const [trail, setTrail] = useState<Trail[]>([]);
   const [focusZone, setFocusZone] = useState<number | null>(null);
-  const [loadStates, setLoadStates] = useState<Record<number, LoadState>>({});
+  /** Every scene's and tone's verdict and codes, fetched once and shared by every view. */
+  const [loadInfo, setLoadInfo] = useState<Record<number, LoadInfo>>({});
   const [useCounts, setUseCounts] = useState<Record<number, number>>({});
   /** The scope's own scene and tone totals, before any filter narrows them. */
   const [scopeCounts, setScopeCounts] = useState<KindCounts>({ scenes: 0, tones: 0 });
@@ -124,16 +137,15 @@ export default function App() {
   /** The query the rows on screen answer, so a selection is only judged against fresh rows. */
   const [loadedFor, setLoadedFor] = useState("");
 
-  const [assets, setAssets] = useState<Asset[]>([]);
+  /** Each view keeps its last rows, so switching back shows them while fresh ones load. */
+  const [rows, setRows] = useState<Record<Mode, typeof NO_ROWS>>({
+    library: NO_ROWS,
+    explorer: NO_ROWS,
+  });
+  const { assets, facets } = rows[mode];
   const [sources, setSources] = useState<Source[]>([]);
   const [songs, setSongs] = useState<Song[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
-  const [facets, setFacets] = useState<Facets>({
-    engines: [],
-    models: [],
-    origins: [],
-    plays: [],
-  });
   const [selection, setSelection] = useState<Record<Mode, Asset | null>>({
     library: null,
     explorer: null,
@@ -175,7 +187,8 @@ export default function App() {
     await api.closeWorkspace();
     setWorkspace(null);
     setSelection({ library: null, explorer: null });
-    setAssets([]);
+    setRows({ library: NO_ROWS, explorer: NO_ROWS });
+    setLoadInfo({});
   }, []);
 
   // Menu items do nothing of their own; they reach the same handlers the window uses.
@@ -284,45 +297,57 @@ export default function App() {
       models: bank ? [bank] : [],
       origin: mode === "explorer" ? origin : null,
       used_by: mode === "explorer" ? usedBy : null,
+      include_archived: archived,
     }),
-    [search, scope, activeTags.join(" "), type, bank, origin, usedBy, mode],
+    [search, scope, activeTags.join(" "), type, bank, origin, usedBy, mode, archived],
   );
   const kind = mode === "library" ? "scene" : "tone";
   const queryKey = `${kind}:${JSON.stringify(baseQuery)}`;
 
+  /** Only the newest request may land: a slow answer to an older query must not overwrite it. */
+  const latest = useRef(0);
   const reloadAssets = useCallback(async () => {
     if (!workspace || (view !== "library" && view !== "explorer")) return;
+    const mine = ++latest.current;
     setLoading(true);
     try {
-      const [rows, available, states, uses, totals] = await Promise.all([
+      const [list, available, uses, totals] = await Promise.all([
         api.listAssets({ ...baseQuery, kind }),
         api.listFacets({ ...baseQuery, kind }),
-        mode === "library" ? api.sceneLoadStates() : null,
         mode === "explorer" ? api.toneUseCounts() : null,
         api.countAssets({
           source_id: baseQuery.source_id,
           file_id: baseQuery.file_id,
         }),
       ]);
-      setAssets(rows);
+      if (mine !== latest.current) return;
+      setRows((current) => ({ ...current, [mode]: { assets: list, facets: available } }));
       setLoadedFor(queryKey);
-      setFacets(available);
-      if (states) setLoadStates(states);
       if (uses) setUseCounts(uses);
       if (totals) setScopeCounts(totals);
       setError(null);
     } catch (e) {
-      setError(message(e));
+      if (mine === latest.current) setError(message(e));
     } finally {
-      setLoading(false);
+      if (mine === latest.current) setLoading(false);
     }
   }, [workspace?.path, view, mode, baseQuery, kind, queryKey]);
 
-  // One view's rows are not the other's, so none show while the new one loads.
+  /** Load marks change with the inventory, an import or another library, and nothing else. */
+  const loadsSeq = useRef(0);
+  const reloadLoads = useCallback(async () => {
+    if (!workspace) return;
+    const mine = ++loadsSeq.current;
+    try {
+      const next = await api.loadStates();
+      if (mine === loadsSeq.current) setLoadInfo(next);
+    } catch {
+      // Marks are context; the views work without them.
+    }
+  }, [workspace?.path]);
   useEffect(() => {
-    setAssets([]);
-    setFacets({ engines: [], models: [], origins: [], plays: [] });
-  }, [mode]);
+    void reloadLoads();
+  }, [reloadLoads]);
 
   const reloadExpansions = useCallback(async () => {
     if (!workspace) return;
@@ -336,30 +361,37 @@ export default function App() {
     void reloadExpansions();
   }, [reloadExpansions, view]);
 
-  // Songs show their scenes' marks, and no browsing view is loading them there.
-  useEffect(() => {
-    if (workspace && view === "songs") api.sceneLoadStates().then(setLoadStates).catch(() => {});
-  }, [workspace?.path, view, expansions]);
+  // What the inventory changed reaches every mark, here and in the views that read them.
+  const inventoryChanged = useCallback(() => {
+    void reloadExpansions();
+    void reloadLoads();
+  }, [reloadExpansions, reloadLoads]);
 
-  // The scenes that survive the Will load chip, and how many sit at each mark.
+  // The rows that survive the Will load chip, and how many sit at each mark.
   const loadCounts = useMemo<LoadCounts>(() => {
     const out = { plays: 0, loadable: 0, missing: 0 };
-    if (mode === "library") for (const a of assets) out[loadStates[a.id] ?? "plays"] += 1;
+    for (const a of assets) out[infoOf(loadInfo, a.id).state] += 1;
     return out;
-  }, [assets, loadStates, mode]);
+  }, [assets, loadInfo]);
   const shown = useMemo(
     () =>
-      mode === "library" && willLoad
-        ? assets.filter((a) => (loadStates[a.id] ?? "plays") === willLoad)
+      willLoad || needsCode
+        ? assets.filter((a) => {
+            const info = infoOf(loadInfo, a.id);
+            return (
+              (!willLoad || info.state === willLoad) &&
+              (!needsCode || info.codes.some((c) => c.code === needsCode))
+            );
+          })
         : assets,
-    [assets, loadStates, mode, willLoad],
+    [assets, loadInfo, willLoad, needsCode],
   );
 
   // A selection that the filters have dropped moves to the first result, so the detail pane never
   // describes something the list does not show. Only fresh rows are judged.
   useEffect(() => {
-    if (loading || loadedFor !== queryKey || !selected) return;
-    if (!shown.some((a) => a.id === selected.id)) select(shown[0] ?? null);
+    if (loading || loadedFor !== queryKey) return;
+    if (!selected || !shown.some((a) => a.id === selected.id)) select(shown[0] ?? null);
   }, [shown, loading, loadedFor, queryKey, selected?.id]);
 
   // Typing should not fire a query per keystroke over a library of thousands.
@@ -382,7 +414,10 @@ export default function App() {
     await Promise.all([refreshSelected(), reloadAssets(), reloadSidebar()]);
   }, [refreshSelected, reloadAssets, reloadSidebar]);
 
-  const narrowed = scope.by !== "all" || Boolean(type || bank || origin || willLoad) || usedBy !== "any";
+  const narrowed =
+    scope.by !== "all" ||
+    Boolean(type || bank || origin || willLoad || needsCode || archived) ||
+    usedBy !== "any";
 
   /** What the list header calls the current scope, and the path beneath it when there is one. */
   const heading = useMemo(() => {
@@ -431,18 +466,31 @@ export default function App() {
   };
 
   /** Open an asset in the view that holds its kind, leaving a way back to where this was. */
-  const openAsset = async (id: number, to: Mode, from: Omit<Trail, "view" | "selectedId">) => {
+  const openAsset = async (
+    id: number,
+    to: Mode,
+    from: Omit<Trail, "view" | "selectedId" | "filters">,
+  ) => {
     try {
       const asset = await api.getAsset(id);
       setTrail((current) => [
         ...current,
-        { view, selectedId: view === "songs" ? null : (selected?.id ?? null), ...from },
+        {
+          view,
+          selectedId: view === "songs" ? null : (selected?.id ?? null),
+          filters: allFilters,
+          ...from,
+        },
       ]);
       setSelection((current) => ({ ...current, [to]: asset }));
       // The target view may be filtered to something that hides the asset; arriving is not the
       // moment to leave the user looking at a list that does not contain what they asked for.
       const hidden = JSON.stringify(allFilters[to]) !== JSON.stringify(NO_FILTERS);
-      if (hidden) {
+      if (asset.archived_at) {
+        // An archived asset is not listed unless asked for, and it would be swapped for another.
+        setAllFilters((current) => ({ ...current, [to]: { ...NO_FILTERS, archived: true } }));
+        setNotice(`Showing archived assets to show ${asset.fantom_name}`);
+      } else if (hidden) {
         setAllFilters((current) => ({ ...current, [to]: NO_FILTERS }));
         setNotice(`Filters cleared to show ${asset.fantom_name}`);
       } else {
@@ -467,6 +515,7 @@ export default function App() {
     if (!step) return;
     setNotice(null);
     setTrail((current) => current.slice(0, -1));
+    setAllFilters(step.filters);
     setView(step.view);
     if (step.view === "library" || step.view === "explorer") {
       setLastBrowse(step.view);
@@ -603,6 +652,8 @@ export default function App() {
           usedBy={usedBy}
           willLoad={willLoad}
           loadCounts={loadCounts}
+          needsCode={needsCode}
+          onNeedsCode={(code) => setFilters({ needsCode: code })}
           onType={(value) => setFilters({ type: type === value ? null : value, bank: null })}
           onBank={(value) => setFilters({ bank: bank === value ? null : value })}
           onOrigin={(next) => setFilters({ origin: origin === next ? null : next })}
@@ -630,7 +681,8 @@ export default function App() {
         {view === "expansions" ? (
           <ExpansionsPanel
             onError={setError}
-            onChanged={() => void reloadExpansions()}
+            onChanged={inventoryChanged}
+            loadInfo={loadInfo}
           />
         ) : view === "songs" ? (
           <SongsPanel
@@ -638,7 +690,7 @@ export default function App() {
             selectedId={selectedSong}
             onSelect={setSelectedSong}
             onChanged={reloadSidebar}
-            loadStates={loadStates}
+            loadInfo={loadInfo}
             onOpenTone={(id) => void openTone(id)}
             onOpenScene={(id) => void openScene(id)}
           />
@@ -660,7 +712,7 @@ export default function App() {
               activeTags={activeTags}
               onClearTag={(tag) => setFilters({ tags: activeTags.filter((t) => t !== tag) })}
               title={heading.title}
-              total={mode === "library" ? scopeCounts.scenes : scopeCounts.tones}
+              total={mode === "library" ? workspace.stats.scenes : workspace.stats.tones}
               onClearScope={scope.by !== "all" ? () => setFilters({ scope: { by: "all" } }) : undefined}
               narrowed={narrowed}
               onClearFilters={() =>
@@ -671,13 +723,14 @@ export default function App() {
                   origin: null,
                   usedBy: "any",
                   willLoad: null,
+                  needsCode: null,
+                  archived: false,
                 })
               }
-              expansions={expansions}
               songs={songs}
               subtitle={heading.subtitle}
               searchRef={searchRef}
-              loadStates={mode === "library" ? loadStates : undefined}
+              loadInfo={loadInfo}
               useCounts={mode === "explorer" ? useCounts : undefined}
               onBack={trail.length > 0 ? () => void back() : undefined}
               backLabel={trail[trail.length - 1]?.label}
@@ -740,8 +793,8 @@ export default function App() {
                   onChanged={onChanged}
                   onOpenTone={(id, zone) => void openTone(id, zone)}
                   onOpenScene={(id, zone) => void openScene(id, zone)}
-                  load={mode === "library" ? (loadStates[selected.id] ?? "plays") : undefined}
-                  expansions={expansions}
+                  load={infoOf(loadInfo, selected.id)}
+                  loads={loadInfo}
                   songs={songs.filter((song) => song.links.some((l) => l.asset_id === selected.id))}
                   onOpenExpansions={() => go("expansions")}
                   focusZone={focusZone}
@@ -774,7 +827,7 @@ export default function App() {
           setLastBrowse("library");
           setView("library");
           setTrail([]);
-          await reloadSidebar();
+          await Promise.all([reloadSidebar(), reloadLoads()]);
         }}
       />
     </div>

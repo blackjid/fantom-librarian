@@ -5,8 +5,8 @@ import {
   message,
   type ExpansionEntry,
   type ExpansionFamily,
-  type Asset,
   type Holding,
+  type LoadInfo,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,6 @@ import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { plural } from "@/lib/format";
-import { neededExpansions } from "@/lib/needs";
 
 /** Headings, in the order the list shows them, keyed by `expansions::Family` in the core crate. */
 const FAMILIES: { key: ExpansionFamily; title: string; hint: string }[] = [
@@ -59,13 +58,15 @@ const RUNGS: { value: Holding; label: string; icon: typeof Minus }[] = [
 export function ExpansionsPanel({
   onError,
   onChanged,
+  loadInfo,
 }: {
   onError: (error: string | null) => void;
   /** Tells the shell the inventory moved, so marks and counts elsewhere follow. */
   onChanged: () => void;
+  /** What each scene needs, from the backend: the one rule behind every mark. */
+  loadInfo: Record<number, LoadInfo>;
 }) {
   const [filter, setFilter] = useState<"all" | "needed" | "toload">("all");
-  const [scenes, setScenes] = useState<Asset[]>([]);
   const [entries, setEntries] = useState<ExpansionEntry[] | null>(null);
   const [adding, setAdding] = useState("");
 
@@ -78,13 +79,6 @@ export function ExpansionsPanel({
       onError(message(error));
     }
   };
-
-  useEffect(() => {
-    api
-      .listAssets({ kind: "scene" })
-      .then(setScenes)
-      .catch(() => {});
-  }, []);
 
   useEffect(() => {
     void reload();
@@ -114,8 +108,9 @@ export function ExpansionsPanel({
 
   // How many scenes play each product, whatever the holding.
   const usedBy: Record<string, number> = {};
-  for (const scene of scenes)
-    for (const need of neededExpansions(scene, entries ?? [])) usedBy[need.code] = (usedBy[need.code] ?? 0) + 1;
+  for (const info of Object.values(loadInfo))
+    if (info.kind === "scene")
+      for (const need of info.codes) usedBy[need.code] = (usedBy[need.code] ?? 0) + 1;
   const keep = (entry: ExpansionEntry) =>
     filter === "needed"
       ? (usedBy[entry.code] ?? 0) > 0

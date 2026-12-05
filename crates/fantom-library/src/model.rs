@@ -423,6 +423,7 @@ pub struct NeededCode {
 /// Whether an asset plays as the inventory stands, and the expansions that decide it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoadInfo {
+    pub kind: AssetKind,
     pub state: LoadState,
     pub codes: Vec<NeededCode>,
 }

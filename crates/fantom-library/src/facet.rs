@@ -159,7 +159,11 @@ pub fn load_info(asset: &Asset, held: &ExpansionInventory) -> LoadInfo {
     } else {
         LoadState::Missing
     };
-    LoadInfo { state, codes }
+    LoadInfo {
+        kind: asset.kind,
+        state,
+        codes,
+    }
 }
 
 pub fn load_state(asset: &Asset, held: &ExpansionInventory) -> LoadState {

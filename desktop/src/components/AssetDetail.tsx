@@ -15,8 +15,7 @@ import {
   api,
   message,
   type Asset,
-  type ExpansionEntry,
-  type LoadState,
+  type LoadInfo,
   type Song,
   type SceneDetail,
   type ZoneDetail,
@@ -31,7 +30,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { neededExpansions } from "@/lib/needs";
+import { LOAD_MARK } from "@/components/AssetList";
+import { blocking, infoOf } from "@/lib/needs";
 import { date, note, pan, plural, range, signed } from "@/lib/format";
 
 /**
@@ -45,14 +45,15 @@ export function AssetDetail({
   onOpenScene,
   focusZone,
   load,
-  expansions,
+  loads,
   songs,
   onOpenExpansions,
 }: {
   asset: Asset;
-  /** A scene's mark: whether it sounds as the expansion inventory stands. */
-  load?: LoadState;
-  expansions: ExpansionEntry[];
+  /** Whether it sounds as the expansion inventory stands, and the codes that decide it. */
+  load: LoadInfo;
+  /** Every asset's verdict, for the scenes a tone is used in. */
+  loads: Record<number, LoadInfo>;
   /** Songs this asset is linked to. */
   songs: Song[];
   onOpenExpansions: () => void;
@@ -72,7 +73,6 @@ export function AssetDetail({
         onChanged={onChanged}
         onError={setError}
         load={load}
-        expansions={expansions}
         songs={songs}
       />
       {error && (
@@ -106,6 +106,7 @@ export function AssetDetail({
               onChanged={onChanged}
               onError={setError}
               onOpenScene={onOpenScene}
+              loads={loads}
             />
           </TabsContent>
 
@@ -113,11 +114,10 @@ export function AssetDetail({
             <TabsContent value="zones" className="m-0 p-4">
               <Zones
                 sceneId={asset.id}
-                asset={asset}
                 detail={asset.detail}
                 onOpenTone={onOpenTone}
                 focusZone={focusZone ?? null}
-                expansions={expansions}
+                load={load}
                 onOpenExpansions={onOpenExpansions}
               />
             </TabsContent>
@@ -139,14 +139,12 @@ function Header({
   onChanged,
   onError,
   load,
-  expansions,
   songs,
 }: {
   asset: Asset;
   onChanged: () => void;
   onError: (error: string | null) => void;
-  load?: LoadState;
-  expansions: ExpansionEntry[];
+  load: LoadInfo;
   songs: Song[];
 }) {
   const [editing, setEditing] = useState(false);
@@ -226,7 +224,7 @@ function Header({
             >
               {asset.kind}
             </Badge>
-            {load && <LoadBadge load={load} asset={asset} expansions={expansions} />}
+            <LoadBadge load={load} />
             {asset.engine && <span>{asset.engine}</span>}
             {asset.detail.kind === "scene" && (
               <>
@@ -295,19 +293,11 @@ function Header({
 }
 
 /** A scene's verdict, in words: plays, load an owned expansion, or needs one not owned. */
-function LoadBadge({
-  load,
-  asset,
-  expansions,
-}: {
-  load: LoadState;
-  asset: Asset;
-  expansions: ExpansionEntry[];
-}) {
-  const blocked = neededExpansions(asset, expansions)
-    .filter((n) => n.state !== "loaded")
+function LoadBadge({ load: info }: { load: LoadInfo }) {
+  const blocked = blocking(info)
     .map((n) => n.code)
     .join(", ");
+  const load = info.state;
   const [mark, text, className] =
     load === "plays"
       ? ["●", "Plays", "text-emerald-500"]
@@ -326,15 +316,19 @@ function Overview({
   onChanged,
   onError,
   onOpenScene,
+  loads,
 }: {
   asset: Asset;
   onChanged: () => void;
   onError: (error: string | null) => void;
   onOpenScene: (sceneId: number, zone?: number) => void;
+  loads: Record<number, LoadInfo>;
 }) {
   return (
     <>
-      {asset.detail.kind === "tone" && <UsedIn toneId={asset.id} onOpenScene={onOpenScene} />}
+      {asset.detail.kind === "tone" && (
+        <UsedIn toneId={asset.id} onOpenScene={onOpenScene} loads={loads} />
+      )}
 
       <Tags asset={asset} onChanged={onChanged} onError={onError} />
 
@@ -578,18 +572,14 @@ const ZONE_STATE: Record<ZoneState, { label: string; hint: string; className: st
 function UsedIn({
   toneId,
   onOpenScene,
+  loads,
 }: {
   toneId: number;
   onOpenScene: (sceneId: number, zone?: number) => void;
+  loads: Record<number, LoadInfo>;
 }) {
   const [uses, setUses] = useState<{ scene: Asset; zones: number[] }[] | null>(null);
   const [total, setTotal] = useState(0);
-  const [loads, setLoads] = useState<Record<number, LoadState>>({});
-
-  useEffect(() => {
-    api.sceneLoadStates().then(setLoads).catch(() => {});
-  }, [toneId]);
-
   useEffect(() => {
     let live = true;
     setUses(null);
@@ -621,16 +611,8 @@ function UsedIn({
                 onClick={() => onOpenScene(scene.id, zones[0])}
                 className="inline-flex items-center gap-1 text-sm underline-offset-2 hover:underline"
               >
-                <span
-                  className={cn(
-                    loads[scene.id] === "loadable"
-                      ? "text-amber-500"
-                      : loads[scene.id] === "missing"
-                        ? "text-destructive"
-                        : "text-emerald-500",
-                  )}
-                >
-                  {loads[scene.id] === "loadable" ? "◐" : loads[scene.id] === "missing" ? "○" : "●"}
+                <span className={LOAD_MARK[infoOf(loads, scene.id).state].className}>
+                  {LOAD_MARK[infoOf(loads, scene.id).state].mark}
                 </span>
                 {scene.fantom_name}
                 <ArrowUpRight className="size-3.5 text-muted-foreground" />
@@ -717,16 +699,14 @@ function Zones({
   detail,
   onOpenTone,
   focusZone,
-  asset,
-  expansions,
+  load,
   onOpenExpansions,
 }: {
   sceneId: number;
   detail: SceneDetail;
   onOpenTone: (toneId: number, zone: number) => void;
   focusZone: number | null;
-  asset: Asset;
-  expansions: ExpansionEntry[];
+  load: LoadInfo;
   onOpenExpansions: () => void;
 }) {
   const { zones, groups } = detail;
@@ -735,7 +715,7 @@ function Zones({
   useEffect(() => {
     focusRef.current?.scrollIntoView({ block: "center" });
   }, [focusZone, sceneId]);
-  const needs = neededExpansions(asset, expansions).filter((n) => n.state !== "loaded");
+  const needs = blocking(load);
 
   useEffect(() => {
     let live = true;
@@ -752,11 +732,11 @@ function Zones({
   // What a zone waits on, said where the zone is: an expansion that is not loaded.
   const waitingOn = (zone: ZoneDetail) => {
     if (zone.state === "unused") return null;
-    const entry = expansions.find((e) => e.code === zone.bank);
-    if (!entry || entry.state === "loaded") return null;
-    return entry.state === "owned"
-      ? `needs ${entry.code} · owned, not loaded → load it in Expansions`
-      : `needs ${entry.code} · not owned`;
+    const need = blocking(load).find((n) => n.code === zone.bank);
+    if (!need) return null;
+    return need.holding === "owned"
+      ? `needs ${need.code} · owned, not loaded → load it in Expansions`
+      : `needs ${need.code} · not owned`;
   };
   // A tone the file itself bundles is no warning; only one it points at and does not hold is.
   const absent = (zone: ZoneDetail) =>
@@ -775,7 +755,7 @@ function Zones({
           {needs.map((n) => (
             <span key={n.code} className="mr-3 inline-block">
               <span className="font-mono text-foreground">Needs {n.code}</span> ·{" "}
-              {n.state === "owned" ? "owned, not loaded" : "not owned"}
+              {n.holding === "owned" ? "owned, not loaded" : "not owned"}
             </span>
           ))}
           <button

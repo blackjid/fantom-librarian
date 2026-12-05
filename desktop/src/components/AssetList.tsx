@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowLeft, Disc3, Search, X } from "lucide-react";
-import type { Asset, ExpansionEntry, LoadState, Song } from "@/lib/api";
-import { blockingLabel, matchNote, neededExpansions } from "@/lib/needs";
+import type { Asset, LoadInfo, LoadState, Song } from "@/lib/api";
+import { blockingLabel, infoOf, matchNote } from "@/lib/needs";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +16,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { plural } from "@/lib/format";
 
 /** What the user actually narrowed by, so the empty state can name it back to them. */
@@ -70,11 +71,10 @@ export function AssetList({
   onClearScope,
   narrowed,
   onClearFilters,
-  expansions,
   songs,
   subtitle,
   searchRef,
-  loadStates,
+  loadInfo,
   useCounts,
   onBack,
   backLabel,
@@ -100,13 +100,12 @@ export function AssetList({
   /** Any filter beyond search and tags is on. */
   narrowed: boolean;
   onClearFilters: () => void;
-  expansions: ExpansionEntry[];
   songs: Song[];
   subtitle?: string;
   /** Lets the Find menu item put the caret in the search box. */
   searchRef?: React.RefObject<HTMLInputElement | null>;
-  /** Scene rows show their mark from here. */
-  loadStates?: Record<number, LoadState>;
+  /** Rows show their mark and the expansion they wait on from here. */
+  loadInfo: Record<number, LoadInfo>;
   /** Tone rows show how many scenes play them from here. */
   useCounts?: Record<number, number>;
   onBack?: () => void;
@@ -191,8 +190,14 @@ export function AssetList({
                 <X className="size-3.5" />
               </button>
             )}
+            {loading && assets.length > 0 && <Spinner className="ml-auto size-3.5 shrink-0" />}
             {total !== undefined && (
-              <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
+              <span
+                className={cn(
+                  "shrink-0 text-xs text-muted-foreground tabular-nums",
+                  !(loading && assets.length > 0) && "ml-auto",
+                )}
+              >
                 {assets.length === total ? total : `${assets.length} of ${total}`}
               </span>
             )}
@@ -251,7 +256,14 @@ export function AssetList({
         )}
       </div>
 
-      <div ref={scrollRef} className="scroll-region flex-1">
+      <div
+        ref={scrollRef}
+        aria-busy={loading}
+        className={cn(
+          "scroll-region flex-1 transition-opacity",
+          loading && assets.length > 0 && "opacity-60",
+        )}
+      >
         {loading && assets.length === 0 ? (
           <div className="flex flex-col gap-2 p-3">
             {Array.from({ length: 8 }).map((_, i) => (
@@ -319,9 +331,8 @@ export function AssetList({
                   offset={item.start}
                   asset={asset}
                   selected={asset.id === selectedId}
-                  load={loadStates ? (loadStates[asset.id] ?? "plays") : undefined}
+                  load={infoOf(loadInfo, asset.id)}
                   uses={useCounts ? (useCounts[asset.id] ?? 0) : undefined}
-                  expansions={expansions}
                   matched={matchNote(asset, search, songs)}
                   onSelect={() => {
                     // Focus belongs to the list, not the row: one focus ring, and the arrows
@@ -347,7 +358,6 @@ function Row({
   selected,
   load,
   uses,
-  expansions,
   matched,
   onSelect,
 }: {
@@ -357,10 +367,9 @@ function Row({
   offset: number;
   asset: Asset;
   selected: boolean;
-  load?: LoadState;
+  load: LoadInfo;
   /** Scenes playing this tone; set on tone rows in the explorer. */
   uses?: number;
-  expansions: ExpansionEntry[];
   /** Why the row matched the search when its name did not. */
   matched: string;
   onSelect: () => void;
@@ -374,9 +383,8 @@ function Row({
       : [asset.detail.engine, asset.detail.bank, asset.detail.category]
           .filter(Boolean)
           .join(" · "));
-  const needs =
-    load && load !== "plays" ? blockingLabel(neededExpansions(asset, expansions)) : "";
-  const mark = load ? LOAD_MARK[load] : null;
+  const needs = load.state !== "plays" ? blockingLabel(load) : "";
+  const mark = LOAD_MARK[load.state];
 
   return (
     <li

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Music4, Plus, Search, Trash2, Unlink } from "lucide-react";
-import { api, message, type Asset, type LoadState, type Song } from "@/lib/api";
+import { api, message, type Asset, type LoadInfo, type Song } from "@/lib/api";
 import { LOAD_MARK } from "@/components/AssetList";
-import { worstLoad } from "@/lib/needs";
+import { infoOf, worstLoad } from "@/lib/needs";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,7 +36,7 @@ export function SongsPanel({
   selectedId,
   onSelect,
   onChanged,
-  loadStates,
+  loadInfo,
   onOpenTone,
   onOpenScene,
 }: {
@@ -45,7 +45,7 @@ export function SongsPanel({
   onSelect: (id: number | null) => void;
   onChanged: () => void;
   /** Each scene's mark, so a song can say whether its scenes will play. */
-  loadStates: Record<number, LoadState>;
+  loadInfo: Record<number, LoadInfo>;
   /** A linked tone opens in the tone explorer, a linked scene in the library. */
   onOpenTone: (id: number) => void;
   onOpenScene: (id: number) => void;
@@ -118,7 +118,7 @@ export function SongsPanel({
           ) : (
             <ul className="p-1.5">
               {shown.map((song) => {
-                const worst = worstLoad(sceneLinks(song).map((l) => loadStates[l.asset_id]));
+                const worst = worstLoad(sceneLinks(song).map((l) => infoOf(loadInfo, l.asset_id).state));
                 const mark = worst ? LOAD_MARK[worst] : null;
                 return (
                 <li key={song.id}>
@@ -179,7 +179,7 @@ export function SongsPanel({
           <SongDetail
             song={selected}
             onChanged={onChanged}
-            loadStates={loadStates}
+            loadInfo={loadInfo}
             onOpenTone={onOpenTone}
             onOpenScene={onOpenScene}
             onDeleted={() => {
@@ -273,14 +273,14 @@ function SongDetail({
   song,
   onChanged,
   onDeleted,
-  loadStates,
+  loadInfo,
   onOpenTone,
   onOpenScene,
 }: {
   song: Song;
   onChanged: () => void;
   onDeleted: () => void;
-  loadStates: Record<number, LoadState>;
+  loadInfo: Record<number, LoadInfo>;
   onOpenTone: (id: number) => void;
   onOpenScene: (id: number) => void;
 }) {
@@ -374,11 +374,11 @@ function SongDetail({
                     <span
                       className={cn(
                         "shrink-0 text-sm",
-                        LOAD_MARK[loadStates[link.asset_id] ?? "plays"].className,
+                        LOAD_MARK[infoOf(loadInfo, link.asset_id).state].className,
                       )}
-                      title={LOAD_MARK[loadStates[link.asset_id] ?? "plays"].label}
+                      title={LOAD_MARK[infoOf(loadInfo, link.asset_id).state].label}
                     >
-                      {LOAD_MARK[loadStates[link.asset_id] ?? "plays"].mark}
+                      {LOAD_MARK[infoOf(loadInfo, link.asset_id).state].mark}
                     </span>
                   ) : (
                     <Badge variant="outline" className="shrink-0 text-[10px]">

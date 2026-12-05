@@ -43,7 +43,7 @@ export type Scope =
   | { by: "source"; id: number }
   | { by: "file"; id: number; sourceId: number };
 
-/** How many scenes sit at each load mark, for the Will load chips. */
+/** How many rows sit at each load mark, for the Will load chips. */
 export type LoadCounts = { plays: number; loadable: number; missing: number };
 
 const WILL_LOAD: { value: LoadState; mark: string; label: string }[] = [
@@ -73,6 +73,8 @@ export function Sidebar({
   usedBy,
   willLoad,
   loadCounts,
+  needsCode,
+  onNeedsCode,
   onType,
   onBank,
   onOrigin,
@@ -103,6 +105,9 @@ export function Sidebar({
   usedBy: UsedBy;
   willLoad: LoadState | null;
   loadCounts: LoadCounts;
+  /** An expansion the list is limited to needing, from a link in the inventory. */
+  needsCode: string | null;
+  onNeedsCode: (code: string | null) => void;
   onType: (type: string) => void;
   onBank: (bank: string) => void;
   onOrigin: (origin: Origin) => void;
@@ -156,7 +161,7 @@ export function Sidebar({
             />
           </div>
 
-          {view === "library" && (
+          {browsing && (
             <Section title="Will load">
               <div className="flex flex-wrap gap-1 px-1">
                 <Chip label="Any" active={willLoad === null} onClick={() => onWillLoad(null)} />
@@ -169,6 +174,13 @@ export function Sidebar({
                     onClick={() => onWillLoad(value)}
                   />
                 ))}
+                {needsCode && (
+                  <Chip
+                    label={`Needs ${needsCode}`}
+                    active
+                    onClick={() => onNeedsCode(null)}
+                  />
+                )}
               </div>
             </Section>
           )}

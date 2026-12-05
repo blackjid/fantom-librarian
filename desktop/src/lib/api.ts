@@ -287,6 +287,7 @@ export interface NeededCode {
 
 /** Whether an asset plays, and the expansions that decide it. */
 export interface LoadInfo {
+  kind: AssetKind;
   state: LoadState;
   codes: NeededCode[];
 }
@@ -396,10 +397,6 @@ export const api = {
   toneUseCounts: () => invoke<Record<number, number>>("tone_use_counts"),
   /** Scenes and tones that name an expansion; any other asset is absent, and plays. */
   loadStates: () => invoke<Record<number, LoadInfo>>("load_states"),
-  sceneLoadStates: async () => {
-    const info = await invoke<Record<number, LoadInfo>>("load_states");
-    return Object.fromEntries(Object.entries(info).map(([id, i]) => [id, i.state])) as Record<number, LoadState>;
-  },
   getAsset: (id: number) => invoke<Asset>("get_asset", { id }),
   listSources: (includeArchived = false) =>
     invoke<Source[]>("list_sources", { includeArchived }),
