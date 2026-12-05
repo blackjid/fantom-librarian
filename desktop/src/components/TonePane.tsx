@@ -1,3 +1,4 @@
+import { engineAccent } from "@/lib/accent";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Check, Copy, Search, TriangleAlert } from "lucide-react";
 import { ColHeader } from "@/components/ColHeader";
@@ -14,19 +15,30 @@ export function tonePrefix(tone: Asset): string {
 }
 
 /** FANTOM parameter cells: the label above, the value below, hairlines between. */
-export function Cells({ cells, columns }: { cells: { label: string; value: string }[]; columns: number }) {
+export function Cells({
+  cells,
+  columns,
+}: {
+  cells: { label: string; value: string; dot?: string }[];
+  columns: number;
+}) {
+  const fill = (columns - (cells.length % columns)) % columns;
   return (
     <dl
-      className="grid border-t border-l"
+      className="grid gap-px overflow-hidden rounded-lg border bg-border"
       style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
     >
       {cells.map((c) => (
-        <div key={c.label} className="min-w-0 border-r border-b px-2 py-1.5">
+        <div key={c.label} className="min-w-0 bg-panel px-2 py-1.5">
           <dt className="text-[10px] leading-3 tracking-wide text-muted-foreground uppercase">{c.label}</dt>
-          <dd className="truncate font-mono text-xs leading-4" title={c.value}>
-            {c.value}
+          <dd className="flex items-center gap-1.5 font-mono text-xs leading-4" title={c.value}>
+            {c.dot && <span className="size-2 shrink-0 rounded-full" style={{ background: c.dot }} aria-hidden />}
+            <span className="truncate">{c.value}</span>
           </dd>
         </div>
+      ))}
+      {Array.from({ length: fill }).map((_, i) => (
+        <div key={`f${i}`} className="bg-panel" />
       ))}
     </dl>
   );
@@ -36,7 +48,11 @@ export function Cells({ cells, columns }: { cells: { label: string; value: strin
 export function toneCells(tone: Asset | null, fallback: { engine: string; bank: string }) {
   const d = tone?.detail.kind === "tone" ? tone.detail : null;
   return [
-    { label: "Type", value: d?.engine ?? fallback.engine },
+    {
+      label: "Type",
+      value: d?.engine ?? fallback.engine,
+      dot: d || fallback.engine !== "—" ? engineAccent(d?.engine ?? fallback.engine, d?.bank ?? fallback.bank) : undefined,
+    },
     { label: "Bank", value: d?.bank ?? (tone ? "USER" : fallback.bank) },
     { label: "Category", value: d?.category ? categoryName(d.category) : "—" },
   ];
@@ -268,7 +284,7 @@ export function TonePane({
           <Button variant="outline" size="sm" data-nav className="self-start" onClick={onBrowse}>
             <Search data-icon="inline-start" />
             Browse similar tones
-            <kbd className="ml-1 rounded-[2px] border px-1 font-mono text-[10px] leading-4 text-muted-foreground">B</kbd>
+            <kbd className="ml-1 rounded-md border px-1 font-mono text-[10px] leading-4 text-muted-foreground">B</kbd>
           </Button>
 
           <section className="flex flex-col gap-1">

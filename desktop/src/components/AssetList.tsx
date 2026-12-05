@@ -1,3 +1,4 @@
+import { sceneAccent } from "@/lib/accent";
 import { useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Search, TriangleAlert } from "lucide-react";
@@ -332,6 +333,7 @@ function Row({
   // A scene says what it plays; a tone says what it runs on. The rest is a column away.
   const codes = asset.detail.kind === "scene" ? neededCodes(asset.detail) : [];
   const needs = codes.length > 1 ? `${codes[0]} +${codes.length - 1}` : (codes[0] ?? "");
+  const swatch = asset.detail.kind === "scene" ? sceneAccent(asset.detail.color) : null;
   const summary =
     matched || (summarize ? summarize(asset) : asset.detail.kind === "scene" ? zoneSummary(asset) : toneSummary(asset));
 
@@ -342,7 +344,7 @@ function Row({
       data-index={index}
       role="option"
       aria-selected={selected}
-      className="absolute top-0 left-0 w-full"
+      className="absolute top-0 left-0 w-full px-1.5"
       style={{ transform: `translateY(${offset}px)`, height: ROW }}
     >
       <button
@@ -357,6 +359,9 @@ function Row({
         style={{ height: ROW }}
       >
         <span className="flex items-center gap-2">
+          {swatch && (
+            <span className="sel-swatch size-2.5 shrink-0 rounded-[3px]" style={{ background: swatch }} aria-hidden />
+          )}
           <span className="truncate text-[13px] leading-4">{asset.fantom_name}</span>
           {current && (
             <span className="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground sel-muted">current</span>

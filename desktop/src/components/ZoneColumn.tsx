@@ -4,6 +4,7 @@ import { TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ColHeader } from "@/components/ColHeader";
 import { note, plural } from "@/lib/format";
+import { engineAccent, sceneAccent } from "@/lib/accent";
 
 /** How each zone state reads. */
 export const ZONE_STATE: Record<ZoneState, { label: string; hint: string; className: string }> = {
@@ -162,6 +163,7 @@ function Zones({
   const fold = unused.length >= 2 && !showUnused;
   const zones = fold ? detail.zones.filter((z) => z.state !== "unused") : detail.zones;
   const needs = neededCodes(detail);
+  const sceneColor = sceneAccent(detail.color);
   const waves = useWaveCodes(links);
   const rows = useRef<HTMLUListElement | null>(null);
 
@@ -220,9 +222,15 @@ function Zones({
   return (
     <>
       <ColHeader title="Zones" meta={zones.length} />
-      <div className="flex flex-col gap-0.5 border-b px-3 py-2">
-        <h3 className="truncate text-[15px] leading-5 font-medium" title={scene.fantom_name} data-selectable>
-          {scene.fantom_name}
+      <div
+        className="flex flex-col gap-0.5 border-b-2 px-3 py-2"
+        style={sceneColor ? { borderBottomColor: `color-mix(in oklch, ${sceneColor} 55%, transparent)` } : undefined}
+      >
+        <h3 className="flex items-center gap-2 text-[15px] leading-5 font-medium" title={scene.fantom_name} data-selectable>
+          {sceneColor && (
+            <span className="size-3 shrink-0 rounded-[4px]" style={{ background: sceneColor }} aria-hidden />
+          )}
+          <span className="truncate">{scene.fantom_name}</span>
         </h3>
         <p className="truncate font-mono text-[11px] text-muted-foreground" title={scene.memo}>
           {detail.bpm.toFixed(2)} BPM
@@ -249,7 +257,7 @@ function Zones({
           aria-label="Zones"
           aria-activedescendant={onFold ? "zone-fold" : zone !== null ? `zone-${zone}` : undefined}
           onKeyDown={onKeyDown}
-          className="relative flex flex-col outline-none"
+          className="relative flex flex-col gap-px px-1.5 py-1.5 outline-none"
         >
           {zones.map((z) => (
             <ZoneRow
@@ -298,7 +306,7 @@ function Legend({ states }: { states: ZoneState[] }) {
   if (present.every((state) => state === "on")) return null;
   return (
     <p
-      className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 font-mono text-[11px] text-muted-foreground"
+      className="flex flex-wrap items-center gap-x-4 gap-y-1 px-[18px] py-2 font-mono text-[11px] text-muted-foreground"
       aria-label="Key strip styles"
     >
       {present.map((state) => (
@@ -342,7 +350,7 @@ const RANGE = "w-[11rem] shrink-0";
 function KeyAxis() {
   const cs = Array.from({ length: 8 }, (_, i) => 24 + i * 12);
   return (
-    <div className="sticky top-0 z-10 flex gap-2 border-b bg-panel px-3 pt-1 pb-1.5" aria-hidden>
+    <div className="sticky top-0 z-10 flex gap-2 border-b bg-panel px-[18px] pt-1 pb-1.5" aria-hidden>
       <span className={GUTTER} />
       <div className="min-w-0 flex-1">
         <div className="relative h-3.5 font-mono text-[10px] leading-[14px] text-muted-foreground">
@@ -372,11 +380,11 @@ function KeyAxis() {
   );
 }
 
-/** Key-strip colour by state: the data colour and how much of it is lit. */
-const LIT: Record<ZoneState, { c: string; a: number }> = {
-  on: { c: "var(--tone)", a: 100 },
-  muted: { c: "var(--tone)", a: 45 },
-  grouped: { c: "var(--tone)", a: 80 },
+/** Key-strip lit amount by state; the colour is the zone's engine accent, neutral off or unused. */
+const LIT: Record<ZoneState, { c: string | null; a: number }> = {
+  on: { c: null, a: 100 },
+  muted: { c: null, a: 45 },
+  grouped: { c: null, a: 80 },
   off: { c: "var(--foreground)", a: 25 },
   unused: { c: "var(--foreground)", a: 14 },
 };
@@ -392,11 +400,14 @@ function KeyStrip({
   low,
   high,
   state,
+  accent,
   plain = false,
 }: {
   low: number;
   high: number;
   state: ZoneState;
+  /** The engine's colour; the legend swatches stay neutral. */
+  accent?: string;
   /** No notches, for a swatch too small to show them. */
   plain?: boolean;
 }) {
@@ -411,7 +422,7 @@ function KeyStrip({
   return (
     <span
       className="keys relative block h-2.5 w-full"
-      style={{ "--lit-c": lit.c, "--lit-a": `${lit.a}%` } as React.CSSProperties}
+      style={{ "--lit-c": lit.c ?? accent ?? "var(--foreground)", "--lit-a": `${lit.a}%` } as React.CSSProperties}
     >
       <span className="absolute inset-0 keys-out" />
       <span className={cn("keys-lit absolute top-0 bottom-0", state === "grouped" && "keys-hatch")} style={style} />
@@ -468,7 +479,7 @@ function ZoneRow({
       role="option"
       aria-selected={selected}
       aria-label={unresolved ? zoneAddress(zone) : zone.tone}
-      className="relative border-b border-border/50"
+      className="relative"
     >
       <button
         type="button"
@@ -496,8 +507,15 @@ function ZoneRow({
               {link?.archived && <span className="text-muted-foreground sel-muted"> · archived</span>}
             </span>
           )}
-          <span className="max-w-[40%] shrink-0 truncate font-mono text-[11px] text-muted-foreground sel-muted">
-            {zone.engine} · {zone.bank}
+          <span className="flex max-w-[40%] shrink-0 items-center gap-1.5 font-mono text-[11px] text-muted-foreground sel-muted">
+            <span
+              className="size-2 shrink-0 rounded-full"
+              style={{ background: engineAccent(zone.engine, zone.bank) }}
+              aria-hidden
+            />
+            <span className="truncate">
+              {zone.engine} · {zone.bank}
+            </span>
           </span>
           {needs.length > 0 && (
             <TriangleAlert
@@ -510,7 +528,7 @@ function ZoneRow({
         <span className="flex items-center gap-2" role="img" aria-label={`Keys ${side}`}>
           <span className={GUTTER} />
           <span className="min-w-0 flex-1">
-            <KeyStrip low={low} high={high} state={zone.state} />
+            <KeyStrip low={low} high={high} state={zone.state} accent={engineAccent(zone.engine, zone.bank)} />
           </span>
           <span
             className={cn(

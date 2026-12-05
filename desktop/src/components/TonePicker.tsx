@@ -1,3 +1,4 @@
+import { engineAccent } from "@/lib/accent";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, message, type Asset, type Facet, type ZoneDetail } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -244,6 +245,7 @@ export function TonePicker({
                     label="Engine"
                     values={engines.map((e) => ({ value: e.value, label: e.value }))}
                     chosen={type}
+                    dot={(value) => engineAccent(value)}
                     onChoose={(value) => {
                       setType(value);
                       setBank(null);
@@ -263,6 +265,9 @@ export function TonePicker({
                         { value: USER, label: USER },
                       ]}
                       chosen={bank}
+                      dot={(value) =>
+                        type === "MODEL" ? engineAccent("MODEL", value.replace(/^MODEL /, "")) : null
+                      }
                       onChoose={(value) => {
                         setBank(value);
                         setCategory(null);
@@ -360,8 +365,11 @@ function Chips({
   onChosen,
   onDown,
   onType,
+  dot,
 }: {
   label: string;
+  /** A colour mark before a chip's label, for the engine row. */
+  dot?: (value: string) => string | null;
   values: { value: string; label: string }[];
   chosen: string | null;
   onChoose: (value: string | null) => void;
@@ -381,7 +389,7 @@ function Chips({
         ref={group}
         role="group"
         aria-label={label}
-        className="grid min-w-0 flex-1 grid-cols-[repeat(auto-fill,minmax(3.75rem,1fr))] border-t border-l"
+        className="flex min-w-0 flex-1 flex-wrap gap-1"
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") {
             event.preventDefault();
@@ -412,12 +420,19 @@ function Chips({
               onChosen?.();
             }}
             className={cn(
-              "h-6 truncate border-r border-b px-2 text-center font-mono text-[11px] whitespace-nowrap outline-none focus-visible:outline-offset-[-2px]",
+              "flex h-6 items-center gap-1.5 rounded-lg border px-2 font-mono text-[11px] whitespace-nowrap outline-none",
               v.value === chosen
-                ? "bg-foreground text-background"
-                : "text-muted-foreground hover:text-foreground",
+                ? "border-foreground bg-foreground text-background"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground",
             )}
           >
+            {dot?.(v.value) && (
+              <span
+                className="size-2 shrink-0 rounded-full ring-1 ring-background/60"
+                style={{ background: dot(v.value)! }}
+                aria-hidden
+              />
+            )}
             {v.label}
           </button>
         ))}
