@@ -374,7 +374,7 @@ export default function App() {
     if (event.target === event.currentTarget) go(to);
   };
   const frame =
-    "group/col flex min-h-0 flex-col overflow-hidden bg-panel";
+    "surface group/col flex min-h-0 flex-col overflow-hidden rounded-2xl bg-panel";
 
   return (
     <div className="flex h-screen flex-col overflow-hidden">
@@ -382,7 +382,7 @@ export default function App() {
           starting on a child span does nothing. Clickable children still block the drag. */}
       <header
         data-tauri-drag-region="deep"
-        className="flex h-11 shrink-0 items-center gap-3 border-b pr-3 pl-20"
+        className="flex h-11 shrink-0 items-center gap-3 pr-3 pl-20"
       >
         <span className="text-sm font-medium">{workspace.name}</span>
         {/* Standing, so it cannot sit in the content flow — but it is a real warning, so it keeps
@@ -457,7 +457,7 @@ export default function App() {
       )}
 
       {/* Three columns on one chassis, split by hairlines. The cursor fill marks the focused one. */}
-      <div className="scroll-region-x flex min-h-0 flex-1 gap-px overflow-x-auto border-b bg-border">
+      <div className="scroll-region-x flex min-h-0 flex-1 gap-2 overflow-x-auto px-2 pb-1">
         <section
           data-focused={column === "scenes"}
           tabIndex={-1}

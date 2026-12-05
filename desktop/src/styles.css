@@ -96,14 +96,19 @@
 }
 
 /* ---------------------------------------------------------------------------------------------
-   Hardware panel, flat and square. One state, one cue: the cursor is a solid fill, the unfocused
+   Hardware panel on a window ground. Rounded panels with gutters between them, rounded controls.
+   One state, one cue: the cursor is a solid fill, the unfocused
    column's selection is a neutral standby fill. Colour carries meaning only: cursor, expansion
    warning, and the data hues (amber scene, cyan tone). The window is `<html class="dark">` by
    default; the root tokens are the light theme.
    --------------------------------------------------------------------------------------------- */
 
 :root {
-    --radius: 3px;
+    --radius: 0.625rem;
+    --surface-edge: oklch(0.2 0.008 250 / 8%);
+    --surface-highlight: oklch(1 0 0 / 50%);
+    --surface-shadow:
+        0 1px 1px oklch(0.2 0.02 250 / 0.04), 0 6px 20px -16px oklch(0.2 0.02 250 / 0.14);
     --scene: oklch(0.55 0.13 62);
     --tone: oklch(0.53 0.09 220);
     --warn: oklch(0.5 0.14 55);
@@ -154,6 +159,84 @@
     --sel-idle: oklch(0.27 0.004 70);
     --ring: var(--cursor);
     --sidebar: oklch(0.15 0.004 70);
+    --surface-edge: oklch(1 0 0 / 5%);
+    --surface-highlight: oklch(1 0 0 / 3.5%);
+    --surface-shadow: 0 1px 1px oklch(0 0 0 / 0.16), 0 6px 20px -16px oklch(0 0 0 / 0.4);
+}
+
+/* Engine accents echo the FANTOM knob-ring colours (Reference p.13); scene colours are the 16 scene
+   icon slots. Marks only: dots, key strips, swatches. >=3:1 against the panel. */
+:root {
+    --eng-jp8: oklch(0.6 0.17 55);
+    --eng-ju106: oklch(0.56 0.19 25);
+    --eng-jx8p: oklch(0.55 0.15 145);
+    --eng-sh101: oklch(0.48 0.01 250);
+    --eng-jd800: oklch(0.62 0.16 85);
+    --eng-nzyme: oklch(0.54 0.17 305);
+    --eng-sna: oklch(0.55 0.14 245);
+    --eng-snap: oklch(0.52 0.13 258);
+    --eng-snep: oklch(0.56 0.12 225);
+    --eng-zen: oklch(0.53 0.19 274);
+    --eng-drum: oklch(0.52 0.09 232);
+    --eng-vpiano: oklch(0.58 0.09 78);
+    --eng-vtw: oklch(0.55 0.1 190);
+    --eng-acb: oklch(0.55 0.17 340);
+    --eng-exz: oklch(0.52 0.05 290);
+    --eng-exsn: oklch(0.58 0.14 212);
+    --eng-model: oklch(0.52 0.06 60);
+    --eng-unknown: oklch(0.52 0.0 250);
+    --scn-0: oklch(0.6 0.16 25);
+    --scn-1: oklch(0.6 0.16 47.5);
+    --scn-2: oklch(0.6 0.16 70);
+    --scn-3: oklch(0.6 0.14 92.5);
+    --scn-4: oklch(0.6 0.14 115);
+    --scn-5: oklch(0.6 0.16 137.5);
+    --scn-6: oklch(0.6 0.16 160);
+    --scn-7: oklch(0.6 0.16 182.5);
+    --scn-8: oklch(0.6 0.16 205);
+    --scn-9: oklch(0.6 0.16 227.5);
+    --scn-10: oklch(0.6 0.16 250);
+    --scn-11: oklch(0.6 0.16 272.5);
+    --scn-12: oklch(0.6 0.16 295);
+    --scn-13: oklch(0.6 0.16 317.5);
+    --scn-14: oklch(0.6 0.16 340);
+    --scn-15: oklch(0.6 0.16 2.5);
+}
+.dark {
+    --eng-jp8: oklch(0.76 0.17 55);
+    --eng-ju106: oklch(0.7 0.19 25);
+    --eng-jx8p: oklch(0.75 0.15 145);
+    --eng-sh101: oklch(0.94 0.01 250);
+    --eng-jd800: oklch(0.82 0.16 85);
+    --eng-nzyme: oklch(0.74 0.17 305);
+    --eng-sna: oklch(0.74 0.14 245);
+    --eng-snap: oklch(0.72 0.13 258);
+    --eng-snep: oklch(0.76 0.12 225);
+    --eng-zen: oklch(0.72 0.19 274);
+    --eng-drum: oklch(0.74 0.09 232);
+    --eng-vpiano: oklch(0.8 0.09 78);
+    --eng-vtw: oklch(0.75 0.1 190);
+    --eng-acb: oklch(0.74 0.17 340);
+    --eng-exz: oklch(0.74 0.05 290);
+    --eng-exsn: oklch(0.78 0.14 212);
+    --eng-model: oklch(0.74 0.06 60);
+    --eng-unknown: oklch(0.66 0.0 250);
+    --scn-0: oklch(0.74 0.16 25);
+    --scn-1: oklch(0.74 0.16 47.5);
+    --scn-2: oklch(0.74 0.16 70);
+    --scn-3: oklch(0.74 0.14 92.5);
+    --scn-4: oklch(0.74 0.14 115);
+    --scn-5: oklch(0.74 0.16 137.5);
+    --scn-6: oklch(0.74 0.16 160);
+    --scn-7: oklch(0.74 0.16 182.5);
+    --scn-8: oklch(0.74 0.16 205);
+    --scn-9: oklch(0.74 0.16 227.5);
+    --scn-10: oklch(0.74 0.16 250);
+    --scn-11: oklch(0.74 0.16 272.5);
+    --scn-12: oklch(0.74 0.16 295);
+    --scn-13: oklch(0.74 0.16 317.5);
+    --scn-14: oklch(0.74 0.16 340);
+    --scn-15: oklch(0.74 0.16 2.5);
 }
 
 @theme inline {
@@ -245,7 +328,7 @@
   .scroll-region-x::-webkit-scrollbar-thumb {
     background-color: color-mix(in oklch, var(--foreground) 22%, transparent);
     border: 3px solid transparent;
-    border-radius: 0;
+    border-radius: 9999px;
     background-clip: content-box;
   }
 
@@ -256,9 +339,12 @@
 }
 
 @layer components {
-  /* A panel is a hairline box; there is no raised surface. */
+  /* Panels sit on the window ground. The highlight is inset so it follows the corner radius. */
   .surface {
-    border: 1px solid var(--border);
+    border: 1px solid var(--surface-edge);
+    box-shadow:
+      inset 0 1px 0 0 var(--surface-highlight),
+      var(--surface-shadow);
   }
 }
 
@@ -267,6 +353,10 @@
    `data-focused`. Focused: solid cursor fill. Otherwise: neutral standby fill. */
 .sel-row[data-selected="true"] {
   background-color: var(--sel-idle);
+}
+/* Rows nest in the panel: panel 16px, inset 6px, row 10px. */
+.sel-row {
+  border-radius: 10px;
 }
 .group\/col[data-focused="true"] .sel-row[data-selected="true"] {
   background-color: var(--cursor);
@@ -282,9 +372,9 @@
    from the zone's state. Everything derives from the foreground, so light and dark both read as
    a keyboard (white keys lighter than black ones). */
 .keys {
-  --lit: color-mix(in oklch, var(--lit-c, var(--foreground)) var(--lit-a, 100%), transparent);
+  --lit: color-mix(in oklab, var(--lit-c, var(--foreground)) var(--lit-a, 100%), transparent);
   --out: color-mix(in oklch, var(--foreground) 7%, transparent);
-  --notch: color-mix(in oklch, var(--lit) 55%, var(--panel));
+  --notch: color-mix(in oklab, var(--lit) 55%, var(--panel));
   --tick: var(--foreground);
 }
 .keys-out {
@@ -324,6 +414,9 @@
   --notch: color-mix(in oklch, var(--cursor), black 20%);
   --tick: color-mix(in oklch, var(--cursor), black 35%);
 }
+.group\/col[data-focused="true"] .sel-row[data-selected="true"] .sel-swatch {
+  box-shadow: 0 0 0 1.5px var(--cursor-foreground);
+}
 .sel-row:not([data-selected="true"]):hover .sel-muted {
   color: var(--foreground);
 }
@@ -343,7 +436,7 @@
 }
 
 @layer base {
-  /* Real controls get a 1px square ring; lists use the cursor fill instead. */
+  /* Real controls get a 1px ring that follows their radius; lists use the cursor fill instead. */
   :where(button, input, select, textarea, [role="tab"]):focus-visible {
     outline: 1px solid var(--ring);
     outline-offset: 1px;
