@@ -107,7 +107,7 @@ export function Sidebar({
   onBank: (bank: string) => void;
   onOrigin: (origin: Origin) => void;
   onUsedBy: (usedBy: UsedBy) => void;
-  onWillLoad: (state: LoadState) => void;
+  onWillLoad: (state: LoadState | null) => void;
   onImport: () => void;
 }) {
   // Every imported file, in one run, each still knowing the pack it came from.
@@ -159,6 +159,7 @@ export function Sidebar({
           {view === "library" && (
             <Section title="Will load">
               <div className="flex flex-wrap gap-1 px-1">
+                <Chip label="Any" active={willLoad === null} onClick={() => onWillLoad(null)} />
                 {WILL_LOAD.map(({ value, mark, label }) => (
                   <Chip
                     key={value}
@@ -242,24 +243,36 @@ export function Sidebar({
             </Section>
           )}
 
-          <Section title={`Sources (${files.length})`} collapsible>
+          <Section title="Sources" collapsible>
             {files.length === 0 ? (
               <p className="px-2 py-1 text-xs text-muted-foreground">Nothing imported yet.</p>
             ) : (
-              files.map(({ file, source }) => (
+              files.map(({ file, source }) => {
+                const active = browsing && scope.by === "file" && scope.id === file.id;
+                return (
                 <Row
                   key={file.id}
                   icon={fileIcon(file.status, file.role, Boolean(source.archived_at))}
                   iconClassName={file.status === "invalid" ? "text-destructive" : undefined}
-                  label={fileLabel(file.file_name)}
-                  // Five packs can each hold a `FANTOM.SVD`; the pack names them apart.
+                  // Five packs can each hold a `FANTOM.SVD`; the pack names them apart. A pack with
+                  // several files adds the file. No count: a file holds scenes and tones, and the
+                  // view shows one kind.
+                  label={
+                    source.files.length > 1
+                      ? `${source.name} · ${fileLabel(file.file_name)}`
+                      : source.name
+                  }
                   title={`${source.name} — ${file.file_name}`}
-                  count={file.asset_count}
-                  active={browsing && scope.by === "file" && scope.id === file.id}
+                  active={active}
                   dim={Boolean(source.archived_at)}
-                  onClick={() => onScope({ by: "file", id: file.id, sourceId: source.id })}
+                  onClick={() =>
+                    onScope(
+                      active ? { by: "all" } : { by: "file", id: file.id, sourceId: source.id },
+                    )
+                  }
                 />
-              ))
+                );
+              })
             )}
           </Section>
 
@@ -434,7 +447,7 @@ function Row({
   label: string;
   /** What hovering says, when the label is a shortening of something longer. */
   title?: string;
-  count: number;
+  count?: number;
   /** A mark after the count, where the count means something specific. */
   countMark?: string;
   active: boolean;
