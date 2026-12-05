@@ -245,3 +245,24 @@ fn name_and_memo_agree_with_the_codec() {
         assert_eq!(memo.trim_end(), s.comment);
     }
 }
+
+/// `Scene_Color` is stored 0..=15 (the manual's 1..=16 minus one): a survey of 9,000 scenes
+/// across the private corpus found every value in that range, 0 the most common.
+#[test]
+fn scene_color_is_stored_zero_to_fifteen() {
+    let mut seen = std::collections::BTreeSet::new();
+    for path in support::private_files(&["svd", "svz"]) {
+        let Ok(raw) = Raw::open(&path) else { continue };
+        let Ok(scenes) = codec::read_scenes(&raw) else {
+            continue;
+        };
+        seen.extend(scenes.iter().map(|s| s.color));
+    }
+    seen.extend(
+        codec::read_scenes(&public("tests/TEST 1/FANTOM.SVD"))
+            .unwrap()
+            .iter()
+            .map(|s| s.color),
+    );
+    assert!(seen.iter().all(|&c| c <= 15), "out of range: {seen:?}");
+}

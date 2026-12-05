@@ -437,6 +437,7 @@ pub(crate) fn scene_detail(scene: &Scene, reader: Option<&Reader<'_>>) -> SceneD
     SceneDetail {
         bpm: scene.bpm(),
         level: scene.level,
+        color: Some(scene.color),
         active_zones: scene.zones.iter().filter(|z| z.enabled).count(),
         zones,
         engines,

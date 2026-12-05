@@ -42,6 +42,7 @@ fn an_asset_serialises_with_the_fields_the_front_end_reads() {
         detail: AssetDetail::Scene(SceneDetail {
             bpm: 116.0,
             level: 100,
+            color: Some(3),
             active_zones: 4,
             zones: Vec::new(),
             engines: vec!["ZEN-Core".into()],
@@ -361,6 +362,7 @@ fn a_scene_detail_carries_its_keyboard_groups() {
         requirements: Requirements::default(),
         bpm: 120.0,
         level: 100,
+        color: None,
         active_zones: 2,
         zones: vec![ZoneDetail {
             number: 3,
