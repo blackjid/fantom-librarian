@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Disc3, Search, X } from "lucide-react";
-import type { Asset } from "@/lib/api";
+import { ArrowLeft, Disc3, Search, X } from "lucide-react";
+import type { Asset, LoadState } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -25,9 +25,44 @@ function describeFilter(search: string, tags: string[]): string {
   return parts.join(" + ");
 }
 
+/** The load mark on a scene row: plays, needs an owned expansion loaded, or needs one not owned. */
+const LOAD_MARK: Record<LoadState, { mark: string; label: string; className: string }> = {
+  plays: { mark: "●", label: "Plays", className: "text-scene" },
+  loadable: {
+    mark: "◐",
+    label: "Needs an owned expansion loaded",
+    className: "text-amber-500",
+  },
+  missing: {
+    mark: "○",
+    label: "Needs an expansion you do not own",
+    className: "text-muted-foreground",
+  },
+};
+
+/** The first two tones a scene's zones play, as the zones name them. */
+function zoneSummary(asset: Asset): string {
+  if (asset.detail.kind !== "scene") return "";
+  return asset.detail.zones
+    .filter((zone) => zone.state !== "unused" && zone.tone !== "—")
+    .slice(0, 2)
+    .map((zone) => zone.tone)
+    .join(" / ");
+}
+
+/** The expansion a scene waits on, for the row beside its load mark. */
+function neededExpansion(asset: Asset): string {
+  if (asset.detail.kind !== "scene") return "";
+  const banks = asset.detail.external_refs.map((ref) =>
+    (ref.split(" PC ")[0] ?? ref).split(" ").slice(1).join(" "),
+  );
+  const unique = [...new Set(banks)].filter(Boolean);
+  return unique.length > 1 ? `${unique[0]} +${unique.length - 1}` : (unique[0] ?? "");
+}
+
 /**
- * The middle pane: one kind of material at a time, in the current scope. The sidebar chooses
- * between scenes and tones, so this list never mixes them and every row means the same thing.
+ * The middle pane: scenes in the library, tones in the explorer. Each view fills it with one
+ * kind, so this list never mixes them and every row means the same thing.
  */
 export function AssetList({
   width,
@@ -42,6 +77,13 @@ export function AssetList({
   title,
   subtitle,
   searchRef,
+  loadStates,
+  useCounts,
+  onBack,
+  backLabel,
+  searchPlaceholder = "Search names and notes…",
+  emptyExtra,
+  banner,
 }: {
   /** Dragged by the shell, which owns the bounds. */
   width: number;
@@ -57,6 +99,17 @@ export function AssetList({
   subtitle?: string;
   /** Lets the Find menu item put the caret in the search box. */
   searchRef?: React.RefObject<HTMLInputElement | null>;
+  /** Scene rows show their mark from here. */
+  loadStates?: Record<number, LoadState>;
+  /** Tone rows show how many scenes play them from here. */
+  useCounts?: Record<number, number>;
+  onBack?: () => void;
+  backLabel?: string;
+  searchPlaceholder?: string;
+  /** Shown in the empty state when nothing is filtering the list. */
+  emptyExtra?: React.ReactNode;
+  /** A line under the title, e.g. the tones a source holds that this list does not show. */
+  banner?: React.ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -108,6 +161,12 @@ export function AssetList({
     // The panel's surface and corners belong to the wrapper, which holds the detail card too.
     <div style={{ width }} className="flex h-full shrink-0 flex-col">
       <div className="flex flex-col p-3">
+        {onBack && (
+          <Button variant="ghost" size="sm" className="mb-1 -ml-2 self-start" onClick={onBack}>
+            <ArrowLeft data-icon="inline-start" />
+            <span className="truncate">{backLabel ?? "Back"}</span>
+          </Button>
+        )}
         <div className="flex min-w-0 flex-col">
           <h2 className="truncate text-sm font-medium" title={subtitle ?? title}>
             {title}
@@ -119,6 +178,8 @@ export function AssetList({
           )}
         </div>
 
+        {banner}
+
         {/* The field is not part of the resting list: it is here for Find and for as long as a
             search stands, then it folds away. Collapsed, not unmounted — Find focuses it. */}
         <div className={cn("relative", searching ? "mt-2" : "h-0 overflow-hidden opacity-0")}>
@@ -129,7 +190,7 @@ export function AssetList({
             onChange={(e) => onSearch(e.target.value)}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            placeholder="Search names and notes…"
+            placeholder={searchPlaceholder}
             className="pl-8"
             onKeyDown={(e) => {
               // Down out of the search field lands on the list without a mouse.
@@ -186,10 +247,11 @@ export function AssetList({
               </EmptyTitle>
               <EmptyDescription>
                 {filtered
-                  ? "No scene or tone in this scope matches."
+                  ? "Nothing in this scope matches."
                   : "Import a pack or a backup to fill your library."}
               </EmptyDescription>
             </EmptyHeader>
+            {!filtered && emptyExtra && <EmptyContent>{emptyExtra}</EmptyContent>}
             {/* An empty result the user cannot leave is a dead end: the way out goes with it. */}
             {filtered && (
               <EmptyContent>
@@ -230,6 +292,8 @@ export function AssetList({
                   offset={item.start}
                   asset={asset}
                   selected={asset.id === selectedId}
+                  load={loadStates?.[asset.id]}
+                  uses={useCounts ? (useCounts[asset.id] ?? 0) : undefined}
                   onSelect={() => {
                     // Focus belongs to the list, not the row: one focus ring, and the arrows
                     // keep working after a click.
@@ -252,6 +316,8 @@ function Row({
   offset,
   asset,
   selected,
+  load,
+  uses,
   onSelect,
 }: {
   /** The virtualizer measures each row, so rows may be any height. */
@@ -260,14 +326,16 @@ function Row({
   offset: number;
   asset: Asset;
   selected: boolean;
+  load?: LoadState;
+  /** Scenes playing this tone; set on tone rows in the explorer. */
+  uses?: number;
   onSelect: () => void;
 }) {
-  // One fact per row: how big a scene is, what engine a tone runs on. Everything else about an
-  // item — its sources, its slot, its tempo — is a click away in the detail pane.
-  const summary =
-    asset.detail.kind === "scene"
-      ? plural(asset.detail.active_zones, "zone")
-      : asset.detail.engine;
+  // A scene says what it plays and whether it will; a tone says what it runs on and, in the
+  // explorer, how many scenes play it. The rest is a click away in the detail pane.
+  const summary = asset.detail.kind === "scene" ? zoneSummary(asset) : asset.detail.engine;
+  const needs = load && load !== "plays" ? neededExpansion(asset) : "";
+  const mark = load ? LOAD_MARK[load] : null;
 
   return (
     <li
@@ -286,21 +354,47 @@ function Row({
         className={cn(
           // A row carries no kind mark of its own: the list is one kind at a time, and the
           // sidebar already says which. Selection is a background, nothing more.
-          "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left transition-colors outline-none",
+          "flex w-full items-start gap-2 rounded-md px-2 py-1 text-left transition-colors outline-none",
           selected ? "bg-accent" : "hover:bg-accent/50",
           asset.archived_at && "opacity-50",
         )}
       >
-        <span className="truncate text-sm font-medium text-foreground">{asset.fantom_name}</span>
-
-        {asset.tags.map((tag) => (
-          <Badge key={tag} variant="secondary" className="shrink-0 text-[10px]">
-            {tag}
-          </Badge>
-        ))}
-
-        {/* Meta sits in its own right-hand column so the names keep one clean left edge. */}
-        <span className="ml-auto shrink-0 truncate text-xs text-muted-foreground">{summary}</span>
+        {mark && (
+          <span
+            role="img"
+            aria-label={mark.label}
+            title={mark.label}
+            className={cn("mt-px shrink-0 text-sm leading-5", mark.className)}
+          >
+            {mark.mark}
+          </span>
+        )}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-sm font-medium text-foreground">
+              {asset.fantom_name}
+            </span>
+            {asset.tags.map((tag) => (
+              <Badge key={tag} variant="secondary" className="shrink-0 text-[10px]">
+                {tag}
+              </Badge>
+            ))}
+            {uses !== undefined && (
+              <span
+                className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums"
+                title={`Played by ${plural(uses, "scene")}`}
+              >
+                {uses}
+              </span>
+            )}
+          </span>
+          {(summary || needs) && (
+            <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+              <span className="truncate">{summary}</span>
+              {needs && <span className="ml-auto shrink-0 font-mono text-[10px]">{needs}</span>}
+            </span>
+          )}
+        </span>
       </button>
     </li>
   );

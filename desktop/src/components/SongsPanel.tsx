@@ -35,6 +35,8 @@ export function SongsPanel({
   onSelect,
   onChanged,
   linkTarget,
+  onOpenTone,
+  onOpenScene,
 }: {
   songs: Song[];
   selectedId: number | null;
@@ -42,6 +44,9 @@ export function SongsPanel({
   onChanged: () => void;
   /** The asset selected in the library, offered as a one-click link. */
   linkTarget: Asset | null;
+  /** A linked tone opens in the tone explorer, a linked scene in the library. */
+  onOpenTone: (id: number) => void;
+  onOpenScene: (id: number) => void;
 }) {
   const [creating, setCreating] = useState(false);
   const selected = songs.find((song) => song.id === selectedId) ?? null;
@@ -108,6 +113,8 @@ export function SongsPanel({
             song={selected}
             onChanged={onChanged}
             linkTarget={linkTarget}
+            onOpenTone={onOpenTone}
+            onOpenScene={onOpenScene}
             onDeleted={() => {
               onSelect(null);
               onChanged();
@@ -195,11 +202,15 @@ function SongDetail({
   onChanged,
   onDeleted,
   linkTarget,
+  onOpenTone,
+  onOpenScene,
 }: {
   song: Song;
   onChanged: () => void;
   onDeleted: () => void;
   linkTarget: Asset | null;
+  onOpenTone: (id: number) => void;
+  onOpenScene: (id: number) => void;
 }) {
   const alreadyLinked = linkTarget
     ? song.links.some((link) => link.asset_id === linkTarget.id)
@@ -293,7 +304,18 @@ function SongDetail({
                   <Badge variant="outline" className="shrink-0 text-[10px]">
                     {link.asset_kind}
                   </Badge>
-                  <span className="truncate text-sm font-medium">{link.asset_name}</span>
+                  <button
+                    type="button"
+                    className="truncate text-sm font-medium underline-offset-2 hover:underline"
+                    title={link.asset_kind === "tone" ? "Open in the tone explorer" : "Open scene"}
+                    onClick={() =>
+                      link.asset_kind === "tone"
+                        ? onOpenTone(link.asset_id)
+                        : onOpenScene(link.asset_id)
+                    }
+                  >
+                    {link.asset_name}
+                  </button>
                   {link.note && (
                     <span className="truncate text-xs text-muted-foreground">{link.note}</span>
                   )}

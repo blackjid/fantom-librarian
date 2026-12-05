@@ -259,7 +259,25 @@ export interface Query {
   plays?: Plays | null;
   /** Omit assets that need a bundled expansion not installed on this instrument. */
   hide_uninstalled_expansions?: boolean;
+  /** Tones only: keep those no scene plays, or those some scene does. */
+  used_by?: UsedBy | null;
 }
+
+export type UsedBy = "any" | "unused" | "used";
+
+/** How sure a zone's link to a library tone is. Never show a name for `unresolved`. */
+export type Confidence = "exact" | "probable" | "unresolved";
+
+export interface ZoneLink {
+  scene_id: number;
+  /** 1-based, as `ZoneDetail.number`. */
+  zone: number;
+  tone_id: number | null;
+  confidence: Confidence;
+}
+
+/** Whether a scene sounds as the expansion inventory stands: loaded, owned-not-loaded, unowned. */
+export type LoadState = "plays" | "loadable" | "missing";
 
 /** Where an asset came from: the instrument itself, or one of your files. */
 export type Origin = "factory" | "user";
@@ -359,6 +377,12 @@ export const api = {
   listAssets: (query: Query) => invoke<Asset[]>("list_assets", { query }),
   countAssets: (query: Query) => invoke<KindCounts>("count_assets", { query }),
   listFacets: (query: Query) => invoke<Facets>("list_facets", { query }),
+  zoneLinksForScene: (sceneId: number) =>
+    invoke<ZoneLink[]>("zone_links_for_scene", { sceneId }),
+  scenesUsing: (toneId: number) => invoke<ZoneLink[]>("scenes_using", { toneId }),
+  /** Tone id to how many scenes play it; a tone no scene plays is absent. */
+  toneUseCounts: () => invoke<Record<number, number>>("tone_use_counts"),
+  sceneLoadStates: () => invoke<Record<number, LoadState>>("scene_load_states"),
   getAsset: (id: number) => invoke<Asset>("get_asset", { id }),
   listSources: (includeArchived = false) =>
     invoke<Source[]>("list_sources", { includeArchived }),
