@@ -85,6 +85,100 @@ fn an_asset_serialises_with_the_fields_the_front_end_reads() {
     assert_eq!(json["archived_at"], Value::Null);
 }
 
+/// A list row is what `list_assets` sends: the fields a list reads and no more.
+#[test]
+fn a_list_row_serialises_with_the_fields_the_list_reads() {
+    let scene = AssetRow {
+        id: 1,
+        kind: AssetKind::Scene,
+        fantom_name: "Ballad Rhodes".into(),
+        imported_name: "Ballad Rhodes".into(),
+        note: String::new(),
+        memo: String::new(),
+        engine: "ZEN-Core".into(),
+        detail: RowDetail::Scene(SceneRow {
+            color: Some(3),
+            zones: vec![ZoneRow {
+                number: 1,
+                state: "on".into(),
+                tone: "Mk1 Rhodes".into(),
+            }],
+            external_refs: vec!["SN-AP EXSN01 PC 001".into()],
+            requirements: RowRequirements {
+                wave_expansions: vec![WaveRow {
+                    id: 1005,
+                    product: Some("EXZ005".into()),
+                }],
+            },
+        }),
+        origin: Origin::User,
+        archived_at: None,
+        tags: Vec::new(),
+        sources: Vec::new(),
+    };
+    let json = serde_json::to_value(&scene).unwrap();
+    // Empty fields are left off, and the front end fills them back in.
+    assert_eq!(
+        keys(&json),
+        sorted([
+            "id",
+            "kind",
+            "fantom_name",
+            "engine",
+            "detail",
+            "origin",
+            "archived_at"
+        ])
+    );
+    let full: AssetRow = serde_json::from_value(json.clone()).unwrap();
+    assert!(full.tags.is_empty() && full.note.is_empty());
+    assert_eq!(json["detail"]["kind"], "scene");
+    assert_eq!(
+        keys(&json["detail"]),
+        sorted(["kind", "color", "zones", "external_refs", "requirements"])
+    );
+    assert_eq!(
+        keys(&json["detail"]["zones"][0]),
+        sorted(["number", "state", "tone"])
+    );
+    assert_eq!(
+        keys(&json["detail"]["requirements"]),
+        sorted(["wave_expansions"])
+    );
+    assert_eq!(
+        keys(&json["detail"]["requirements"]["wave_expansions"][0]),
+        sorted(["id", "product"])
+    );
+
+    let tone = RowDetail::Tone(ToneRow {
+        engine: "ZEN-Core".into(),
+        bank: Some("PR-A".into()),
+        address: None,
+        category: Some("1:Ac.Piano".into()),
+    });
+    let json = serde_json::to_value(&tone).unwrap();
+    assert_eq!(json["kind"], "tone");
+    assert_eq!(
+        keys(&json),
+        sorted(["kind", "engine", "bank", "address", "category"])
+    );
+}
+
+#[test]
+fn the_scenes_using_a_tone_cross_named() {
+    let used = UsedIn {
+        total: 14,
+        scenes: vec![UsedInScene {
+            id: 7,
+            name: "Ballad Rhodes".into(),
+            zones: vec![1, 3],
+        }],
+    };
+    let json = serde_json::to_value(&used).unwrap();
+    assert_eq!(keys(&json), sorted(["total", "scenes"]));
+    assert_eq!(keys(&json["scenes"][0]), sorted(["id", "name", "zones"]));
+}
+
 #[test]
 fn a_tone_detail_keeps_its_own_tag() {
     let detail = AssetDetail::Tone(ToneDetail {

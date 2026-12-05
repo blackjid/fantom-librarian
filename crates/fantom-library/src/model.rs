@@ -140,6 +140,152 @@ fn user_origin() -> Origin {
     Origin::User
 }
 
+/// A row in a list: an [`Asset`] without the parts a list never reads.
+///
+/// A scene's detail runs to several kilobytes of zone parameters and requirements, and a library
+/// lists thousands of rows, so a list carries only what a row, a search note and a selection's
+/// first paint need. [`Asset`], from `get_asset`, is the full record.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// What is empty is left off the wire and read back as empty, which is most of a tone row: a
+/// built-in sound has no note, memo, tag or source, and its imported name is its name.
+pub struct AssetRow {
+    pub id: i64,
+    pub kind: AssetKind,
+    pub fantom_name: String,
+    /// Empty when it is the same as `fantom_name`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub imported_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub memo: String,
+    pub engine: String,
+    pub detail: RowDetail,
+    pub origin: Origin,
+    pub archived_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<AssetSource>,
+}
+
+/// What a list row reads from an asset's detail.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum RowDetail {
+    Scene(SceneRow),
+    Tone(ToneRow),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SceneRow {
+    pub color: Option<u8>,
+    /// The zones that were ever set up. Unused ones are not listed: a row never names them.
+    pub zones: Vec<ZoneRow>,
+    /// What the scene needs installed, factory banks excluded.
+    pub external_refs: Vec<String>,
+    pub requirements: RowRequirements,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RowRequirements {
+    pub wave_expansions: Vec<WaveRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WaveRow {
+    pub id: u16,
+    pub product: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ZoneRow {
+    pub number: u8,
+    pub state: String,
+    pub tone: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToneRow {
+    pub engine: String,
+    pub bank: Option<String>,
+    pub address: Option<fantom_core::model::ToneAddress>,
+    pub category: Option<String>,
+}
+
+impl From<Asset> for AssetRow {
+    fn from(asset: Asset) -> Self {
+        let detail = match asset.detail {
+            AssetDetail::Scene(scene) => RowDetail::Scene(SceneRow {
+                color: scene.color,
+                zones: scene
+                    .zones
+                    .into_iter()
+                    .filter(|zone| zone.state != "unused")
+                    .map(|zone| ZoneRow {
+                        number: zone.number,
+                        state: zone.state,
+                        tone: zone.tone,
+                    })
+                    .collect(),
+                external_refs: scene.external_refs,
+                requirements: RowRequirements {
+                    wave_expansions: scene
+                        .requirements
+                        .wave_expansions
+                        .into_iter()
+                        .map(|wave| WaveRow {
+                            id: wave.id,
+                            product: wave.product,
+                        })
+                        .collect(),
+                },
+            }),
+            AssetDetail::Tone(tone) => RowDetail::Tone(ToneRow {
+                engine: tone.engine,
+                bank: tone.bank,
+                address: tone.address,
+                category: tone.category,
+            }),
+        };
+        Self {
+            id: asset.id,
+            kind: asset.kind,
+            imported_name: if asset.imported_name == asset.fantom_name {
+                String::new()
+            } else {
+                asset.imported_name
+            },
+            fantom_name: asset.fantom_name,
+            note: asset.note,
+            memo: asset.memo,
+            engine: asset.engine,
+            detail,
+            origin: asset.origin,
+            archived_at: asset.archived_at,
+            tags: asset.tags,
+            sources: asset.sources,
+        }
+    }
+}
+
+/// The scenes that play one tone, named for the pane that lists them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UsedIn {
+    /// How many scenes play it, of which `scenes` lists the first few.
+    pub total: usize,
+    pub scenes: Vec<UsedInScene>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UsedInScene {
+    pub id: i64,
+    pub name: String,
+    /// 1-based, the zones of this scene that play the tone.
+    pub zones: Vec<u8>,
+}
+
 /// Where one asset came from. The same asset can appear in several sources at once.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetSource {
@@ -346,15 +492,11 @@ pub struct Query {
 }
 
 impl Query {
-    /// Whether any facet is set. Those are decided from the stored detail, not in SQL, so the
-    /// catalog takes a different path through the same rows when one is.
-    pub fn narrows_by_facet(&self) -> bool {
-        !self.engines.is_empty()
-            || !self.models.is_empty()
-            || self.origin.is_some()
-            || self.plays.is_some()
-            || self.hide_uninstalled_expansions
-            || self.used_by.is_some()
+    /// Whether the rows SQL chose still have to be trimmed in Rust. Engines, models, origin and
+    /// what a row plays are looked up in SQL; what the inventory holds and which scenes play a tone
+    /// are not, so a limit has to wait for them.
+    pub fn trims_after_select(&self) -> bool {
+        self.hide_uninstalled_expansions || self.used_by.is_some()
     }
 }
 

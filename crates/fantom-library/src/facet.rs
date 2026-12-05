@@ -4,17 +4,98 @@
 //! expansion; and does it need anything the instrument does not already have. A scene answers from
 //! the banks its zones point at, a tone from the record it is.
 //!
-//! Everything here reads the stored detail rather than the database, and the catalog applies it to
-//! the rows a query returns rather than in SQL. A library is thousands of assets, not millions, so
-//! the cost is nothing, and the alternative — this vocabulary half in Rust and half in JSON-path
-//! SQL — is the kind of split that drifts.
+//! The vocabulary is decided here, in Rust, from the stored detail. SQL never re-derives it: each
+//! asset's answers are written once into `asset_facets` by [`index_pending`], and queries narrow
+//! and count by looking those rows up. So there is one definition, and a library of thousands of
+//! assets is not re-read in full every time the picker opens.
 
 use fantom_core::model::{model_label, ToneType};
 use fantom_core::requirements::{is_factory_bank, ExpansionInventory, Holding};
 
+use rusqlite::OptionalExtension;
+
 use crate::model::{
     Asset, AssetDetail, Facet, Facets, LoadInfo, LoadState, NeededCode, Plays, Query,
 };
+use crate::workspace::Workspace;
+use crate::Result;
+
+/// Bumped when what [`engines_of`], [`models_of`] or [`plays_of`] answer changes, so a catalog
+/// indexed by an older build is indexed again on open.
+const INDEX_VERSION: &str = "1";
+
+/// The value `asset_facets` stores for a [`Plays`], and the one the front end filters by.
+pub fn plays_label(plays: Plays) -> &'static str {
+    match plays {
+        Plays::FactoryOnly => "factory-only",
+        Plays::NeedsYours => "needs-yours",
+    }
+}
+
+/// Write the facet rows of every asset that has none current. Cheap when there is nothing to do,
+/// so every read that narrows by a facet calls it first.
+pub fn index_pending(ws: &Workspace) -> Result<()> {
+    let db = ws.db();
+    let stamp: Option<String> = db
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'facet_index'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let current = stamp.as_deref() == Some(INDEX_VERSION);
+    if current {
+        let pending: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM assets WHERE facets_ok = 0)",
+            [],
+            |row| row.get(0),
+        )?;
+        if !pending {
+            return Ok(());
+        }
+    }
+
+    let tx = db.unchecked_transaction()?;
+    if !current {
+        tx.execute_batch("DELETE FROM asset_facets; UPDATE assets SET facets_ok = 0")?;
+    }
+    let pending: Vec<Asset> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, kind, fantom_name, imported_name, note, memo, engine, detail,
+                    created_at, archived_at, origin
+               FROM assets WHERE facets_ok = 0",
+        )?;
+        let rows = stmt.query_map([], |row| Ok(crate::catalog::row_to_asset(row)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    {
+        let mut clear = tx.prepare_cached("DELETE FROM asset_facets WHERE asset_id = ?1")?;
+        let mut add = tx.prepare_cached(
+            "INSERT INTO asset_facets (asset_id, facet, value) VALUES (?1, ?2, ?3)",
+        )?;
+        let mut done = tx.prepare_cached("UPDATE assets SET facets_ok = 1 WHERE id = ?1")?;
+        for asset in &pending {
+            clear.execute([asset.id])?;
+            for engine in engines_of(asset) {
+                add.execute(rusqlite::params![asset.id, "engine", engine])?;
+            }
+            for model in models_of(asset) {
+                add.execute(rusqlite::params![asset.id, "model", model])?;
+            }
+            if let Some(plays) = plays_of(asset) {
+                add.execute(rusqlite::params![asset.id, "plays", plays_label(plays)])?;
+            }
+            done.execute([asset.id])?;
+        }
+    }
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES ('facet_index', ?1)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        [INDEX_VERSION],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
 
 /// The types an asset is, or plays.
 ///
@@ -274,13 +355,7 @@ pub fn tally(assets: &[Asset], banks_within: &[String]) -> Facets {
         }
         origins.add(asset.origin.as_str().to_string());
         if let Some(needs) = plays_of(asset) {
-            plays.add(
-                match needs {
-                    Plays::FactoryOnly => "factory-only",
-                    Plays::NeedsYours => "needs-yours",
-                }
-                .to_string(),
-            );
+            plays.add(plays_label(needs).to_string());
         }
     }
     Facets {

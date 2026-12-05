@@ -35,6 +35,7 @@ pub fn seed(ws: &mut Workspace) -> Result<usize> {
         added += insert(&tx, &sound.sound, Some(sound.product), at)?;
     }
     tx.commit()?;
+    crate::facet::index_pending(ws)?;
     Ok(added)
 }
 

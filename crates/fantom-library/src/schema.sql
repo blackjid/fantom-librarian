@@ -64,7 +64,9 @@ CREATE TABLE IF NOT EXISTS assets (
     -- ships with. A factory row has no occurrences: there is no file behind it.
     origin         TEXT    NOT NULL DEFAULT 'user' CHECK (origin IN ('user', 'factory')),
     created_at     INTEGER NOT NULL,
-    archived_at    INTEGER
+    archived_at    INTEGER,
+    -- 0 until `asset_facets` holds this row's engines, banks and plays; see `facet::index_pending`.
+    facets_ok      INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS assets_name ON assets (fantom_name COLLATE NOCASE);
@@ -135,3 +137,15 @@ CREATE TABLE IF NOT EXISTS expansions (
     code  TEXT PRIMARY KEY,
     state TEXT NOT NULL
 );
+
+-- What `facet` says each asset is, one row per value, so narrowing and counting by engine, bank or
+-- what it plays is a lookup rather than a read of every stored detail. Derived: it is rebuilt from
+-- `assets.detail` by `facet::index_pending`, never edited.
+CREATE TABLE IF NOT EXISTS asset_facets (
+    asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    facet    TEXT    NOT NULL,
+    value    TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS asset_facets_value ON asset_facets (facet, value, asset_id);
+CREATE INDEX IF NOT EXISTS asset_facets_asset ON asset_facets (asset_id);

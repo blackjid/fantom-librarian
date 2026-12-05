@@ -117,12 +117,16 @@ impl Workspace {
         if upgrade.is_some() {
             write_marker(root)?;
         }
-        Ok(Self {
+        let ws = Self {
             root: root.to_path_buf(),
             db,
             upgrade,
             links: Mutex::default(),
-        })
+        };
+        // An older catalog has no facet rows yet; building them now keeps the first search from
+        // paying for it.
+        crate::facet::index_pending(&ws)?;
+        Ok(ws)
     }
 
     /// What opening this workspace had to do to it, or nothing if it was already current.
@@ -184,6 +188,7 @@ fn migrate(db: &mut Connection) -> Result<()> {
     for (table, column, definition) in [
         ("files", "role", "TEXT NOT NULL DEFAULT 'unknown'"),
         ("assets", "origin", "TEXT NOT NULL DEFAULT 'user'"),
+        ("assets", "facets_ok", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         if !has_column(&tx, table, column)? {
             tx.execute_batch(&format!(
@@ -210,7 +215,17 @@ fn migrate(db: &mut Connection) -> Result<()> {
     }
     // Indexes over a migrated column belong here rather than in `schema.sql`, which runs first and
     // would name a column an older catalog does not have yet.
-    tx.execute_batch("CREATE INDEX IF NOT EXISTS assets_origin ON assets (origin)")?;
+    //
+    // `facets_ok` says whether an asset's `asset_facets` rows are current. A new row starts at 0 and
+    // an edit to what they are derived from puts it back, so whichever code writes the catalog, the
+    // next read indexes what changed.
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS assets_origin ON assets (origin);
+         CREATE INDEX IF NOT EXISTS assets_unindexed ON assets (id) WHERE facets_ok = 0;
+         CREATE TRIGGER IF NOT EXISTS assets_facets_stale
+             AFTER UPDATE OF detail, engine ON assets
+             BEGIN UPDATE assets SET facets_ok = 0 WHERE id = NEW.id; END;",
+    )?;
     tx.commit()?;
     Ok(())
 }
