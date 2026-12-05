@@ -357,6 +357,7 @@ export function AssetList({
             ref={listRef}
             tabIndex={0}
             role="listbox"
+            data-main-list
             aria-label="Library"
             aria-activedescendant={selectedId ? `asset-${selectedId}` : undefined}
             onKeyDown={onKeyDown}

@@ -163,6 +163,7 @@ pub fn load_info(asset: &Asset, held: &ExpansionInventory) -> LoadInfo {
         kind: asset.kind,
         state,
         codes,
+        archived: asset.archived_at.is_some(),
     }
 }
 

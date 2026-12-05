@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { fileLabel, plural } from "@/lib/format";
 import { infoOf } from "@/lib/needs";
+import { isTyping, shortcutFree } from "@/lib/keys";
 
 /** The two views that browse the catalog, each with its own filters and selection. */
 type Mode = "library" | "explorer";
@@ -181,6 +182,9 @@ export default function App() {
     try {
       setWorkspace(await api.openWorkspace(picked, !(await api.isWorkspace(picked))));
       setSelection({ library: null, explorer: null });
+      setRows({ library: NO_ROWS, explorer: NO_ROWS });
+      setLoadInfo({});
+      setLoadedFor("");
       setAllFilters({ library: NO_FILTERS, explorer: NO_FILTERS });
       setTrail([]);
       setView("library");
@@ -195,6 +199,7 @@ export default function App() {
     setSelection({ library: null, explorer: null });
     setRows({ library: NO_ROWS, explorer: NO_ROWS });
     setLoadInfo({});
+    setLoadedFor("");
   }, []);
 
   // Menu items do nothing of their own; they reach the same handlers the window uses.
@@ -338,6 +343,13 @@ export default function App() {
       if (mine === latest.current) setLoading(false);
     }
   }, [workspace?.path, view, mode, baseQuery, kind, queryKey]);
+
+  // Rows kept while away may be stale on return, so none is judged fresh until reloaded.
+  useEffect(() => {
+    if (view !== "songs" && view !== "expansions") return;
+    latest.current += 1;
+    setLoadedFor("");
+  }, [view]);
 
   /** Load marks change with the inventory, an import or another library, and nothing else. */
   const loadsSeq = useRef(0);
@@ -572,18 +584,19 @@ export default function App() {
     if (step.view === "library" || step.view === "explorer") ask("list");
   };
 
-  // Back from the keyboard: ⌘[ and Alt+← anywhere, Backspace when no text field has the key.
+  // Back from the keyboard: ⌘[ anywhere, Alt+← and Backspace when no text field owns the key.
   const backRef = useRef(back);
   backRef.current = back;
   const hasTrail = trail.length > 0;
   useEffect(() => {
     if (!hasTrail) return;
     const onKey = (event: KeyboardEvent) => {
-      const typing = (event.target as HTMLElement | null)?.closest("input, textarea, [contenteditable]");
+      if (!shortcutFree(event)) return;
+      const typing = isTyping(event.target);
       const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
       const goBack =
         (event.metaKey && event.key === "[") ||
-        (event.altKey && event.key === "ArrowLeft") ||
+        (event.altKey && event.key === "ArrowLeft" && !typing) ||
         (event.key === "Backspace" && plain && !typing);
       if (!goBack) return;
       event.preventDefault();

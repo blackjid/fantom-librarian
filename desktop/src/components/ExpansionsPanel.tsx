@@ -129,10 +129,10 @@ export function ExpansionsPanel({
     await set(code, "owned");
   }
 
-  // How many scenes play each product, whatever the holding.
+  // How many listed (non-archived) scenes play each product, whatever the holding.
   const usedBy: Record<string, number> = {};
   for (const info of Object.values(loadInfo))
-    if (info.kind === "scene")
+    if (info.kind === "scene" && !info.archived)
       for (const need of info.codes) usedBy[need.code] = (usedBy[need.code] ?? 0) + 1;
   const keep = (entry: ExpansionEntry) =>
     filter === "needed"
