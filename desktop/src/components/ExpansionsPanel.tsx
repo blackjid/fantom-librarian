@@ -5,6 +5,7 @@ import {
   message,
   type ExpansionEntry,
   type ExpansionFamily,
+  type Asset,
   type Holding,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -13,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { plural } from "@/lib/format";
+import { neededExpansions } from "@/lib/needs";
 
 /** Headings, in the order the list shows them, keyed by `expansions::Family` in the core crate. */
 const FAMILIES: { key: ExpansionFamily; title: string; hint: string }[] = [
@@ -41,7 +43,7 @@ const SET =
 
 /** The ladder, in the order it climbs. */
 const RUNGS: { value: Holding; label: string; icon: typeof Minus }[] = [
-  { value: "unowned", label: "No", icon: Minus },
+  { value: "unowned", label: "Not owned", icon: Minus },
   { value: "owned", label: "Owned", icon: ShoppingBag },
   { value: "loaded", label: "Loaded", icon: HardDriveDownload },
 ];
@@ -54,7 +56,16 @@ const RUNGS: { value: Holding; label: string; icon: typeof Minus }[] = [
  * be told. Nothing here is read off the instrument: no file says what is loaded, so this is the
  * user's own statement about their setup, kept with the library folder so it travels with it.
  */
-export function ExpansionsPanel({ onError }: { onError: (error: string | null) => void }) {
+export function ExpansionsPanel({
+  onError,
+  onChanged,
+}: {
+  onError: (error: string | null) => void;
+  /** Tells the shell the inventory moved, so marks and counts elsewhere follow. */
+  onChanged: () => void;
+}) {
+  const [filter, setFilter] = useState<"all" | "needed" | "toload">("all");
+  const [scenes, setScenes] = useState<Asset[]>([]);
   const [entries, setEntries] = useState<ExpansionEntry[] | null>(null);
   const [adding, setAdding] = useState("");
 
@@ -67,6 +78,13 @@ export function ExpansionsPanel({ onError }: { onError: (error: string | null) =
       onError(message(error));
     }
   };
+
+  useEffect(() => {
+    api
+      .listAssets({ kind: "scene" })
+      .then(setScenes)
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     void reload();
@@ -84,6 +102,7 @@ export function ExpansionsPanel({ onError }: { onError: (error: string | null) =
     // Either way: the list is redrawn from what the catalog actually holds, so a rejected write
     // leaves the toggle showing the truth rather than what was clicked.
     await reload();
+    onChanged();
   }
 
   async function add() {
@@ -92,6 +111,17 @@ export function ExpansionsPanel({ onError }: { onError: (error: string | null) =
     setAdding("");
     await set(code, "owned");
   }
+
+  // How many scenes play each product, whatever the holding.
+  const usedBy: Record<string, number> = {};
+  for (const scene of scenes)
+    for (const need of neededExpansions(scene, entries ?? [])) usedBy[need.code] = (usedBy[need.code] ?? 0) + 1;
+  const keep = (entry: ExpansionEntry) =>
+    filter === "needed"
+      ? (usedBy[entry.code] ?? 0) > 0
+      : filter === "toload"
+        ? entry.state === "owned"
+        : true;
 
   // Loaded implies owned, so the counts nest rather than compete.
   const owned = entries?.filter((entry) => entry.state !== "unowned").length ?? 0;
@@ -104,6 +134,30 @@ export function ExpansionsPanel({ onError }: { onError: (error: string | null) =
         <span className="text-xs text-muted-foreground">
           {owned} owned · {installed} loaded
         </span>
+      </div>
+      <div className="flex gap-1 border-b px-3 py-2">
+        {(
+          [
+            ["all", "All"],
+            ["needed", "Needed by my scenes"],
+            ["toload", "Owned, not loaded"],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={filter === value}
+            onClick={() => setFilter(value)}
+            className={cn(
+              "rounded-md border px-2 py-1 text-xs transition-colors",
+              filter === value
+                ? "border-transparent bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-accent",
+            )}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       <div className="scroll-region flex-1">
@@ -126,7 +180,7 @@ export function ExpansionsPanel({ onError }: { onError: (error: string | null) =
           )}
 
           {FAMILIES.map(({ key, title, hint }) => {
-            const group = (entries ?? []).filter((entry) => entry.family === key);
+            const group = (entries ?? []).filter((entry) => entry.family === key && keep(entry));
             if (group.length === 0) return null;
             return (
               <section key={key} className="flex flex-col gap-2">
@@ -145,7 +199,9 @@ export function ExpansionsPanel({ onError }: { onError: (error: string | null) =
                       <span className="w-24 shrink-0 font-mono text-sm">{entry.code}</span>
                       <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
                         {entry.catalogued
-                          ? `${entry.engine} · ${plural(entry.sounds, "sound")}`
+                          ? `${entry.engine} · ${plural(entry.sounds, "sound")}${
+                              usedBy[entry.code] ? ` · used by ${plural(usedBy[entry.code]!, "scene")}` : ""
+                            }`
                           : "no bundled catalog — recorded by hand"}
                       </span>
                       <ToggleGroup

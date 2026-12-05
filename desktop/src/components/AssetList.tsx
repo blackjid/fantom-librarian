@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowLeft, Disc3, Search, X } from "lucide-react";
-import type { Asset, LoadState } from "@/lib/api";
+import type { Asset, ExpansionEntry, LoadState, Song } from "@/lib/api";
+import { blockingLabel, matchNote, neededExpansions } from "@/lib/needs";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -26,8 +27,8 @@ function describeFilter(search: string, tags: string[]): string {
 }
 
 /** The load mark on a scene row: plays, needs an owned expansion loaded, or needs one not owned. */
-const LOAD_MARK: Record<LoadState, { mark: string; label: string; className: string }> = {
-  plays: { mark: "●", label: "Plays", className: "text-scene" },
+export const LOAD_MARK: Record<LoadState, { mark: string; label: string; className: string }> = {
+  plays: { mark: "●", label: "Plays", className: "text-emerald-500" },
   loadable: {
     mark: "◐",
     label: "Needs an owned expansion loaded",
@@ -36,7 +37,7 @@ const LOAD_MARK: Record<LoadState, { mark: string; label: string; className: str
   missing: {
     mark: "○",
     label: "Needs an expansion you do not own",
-    className: "text-muted-foreground",
+    className: "text-destructive",
   },
 };
 
@@ -48,16 +49,6 @@ function zoneSummary(asset: Asset): string {
     .slice(0, 2)
     .map((zone) => zone.tone)
     .join(" / ");
-}
-
-/** The expansion a scene waits on, for the row beside its load mark. */
-function neededExpansion(asset: Asset): string {
-  if (asset.detail.kind !== "scene") return "";
-  const banks = asset.detail.external_refs.map((ref) =>
-    (ref.split(" PC ")[0] ?? ref).split(" ").slice(1).join(" "),
-  );
-  const unique = [...new Set(banks)].filter(Boolean);
-  return unique.length > 1 ? `${unique[0]} +${unique.length - 1}` : (unique[0] ?? "");
 }
 
 /**
@@ -75,6 +66,12 @@ export function AssetList({
   activeTags,
   onClearTag,
   title,
+  total,
+  onClearScope,
+  narrowed,
+  onClearFilters,
+  expansions,
+  songs,
   subtitle,
   searchRef,
   loadStates,
@@ -96,6 +93,15 @@ export function AssetList({
   activeTags: string[];
   onClearTag: (tag: string) => void;
   title: string;
+  /** The scope's own count of this kind, to read the shown count against. */
+  total?: number;
+  /** Set when a source or file limits the list: shows a way to let it go. */
+  onClearScope?: () => void;
+  /** Any filter beyond search and tags is on. */
+  narrowed: boolean;
+  onClearFilters: () => void;
+  expansions: ExpansionEntry[];
+  songs: Song[];
   subtitle?: string;
   /** Lets the Find menu item put the caret in the search box. */
   searchRef?: React.RefObject<HTMLInputElement | null>;
@@ -113,9 +119,7 @@ export function AssetList({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const [focused, setFocused] = useState(false);
-  const filtered = Boolean(search) || activeTags.length > 0;
-  const searching = focused || Boolean(search);
+  const filtered = Boolean(search) || activeTags.length > 0 || narrowed;
 
   // A whole backup is a couple of thousand sounds. Only the visible slice is in the DOM, which is
   // what keeps this list scrolling at the same speed however big the library gets.
@@ -132,9 +136,9 @@ export function AssetList({
     if (selectedId === null) return;
     const index = assets.findIndex((asset) => asset.id === selectedId);
     if (index >= 0) virtual.scrollToIndex(index, { align: "auto" });
-    // `virtual` is recreated on every render; keying on the id alone is what makes this fire once.
+    // Rows may arrive after the selection does (cross-navigation), so they count as a trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId]);
+  }, [selectedId, assets, loading]);
 
   /** Arrow keys walk the list; Home and End jump to its ends. */
   function onKeyDown(event: React.KeyboardEvent) {
@@ -149,6 +153,10 @@ export function AssetList({
     } else if (event.key === "End") {
       next = assets.length - 1;
     } else {
+      // A printable key starts a search: the field takes it as typed.
+      if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        searchRef?.current?.focus();
+      }
       return;
     }
 
@@ -168,9 +176,27 @@ export function AssetList({
           </Button>
         )}
         <div className="flex min-w-0 flex-col">
-          <h2 className="truncate text-sm font-medium" title={subtitle ?? title}>
-            {title}
-          </h2>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className="truncate text-sm font-medium" title={subtitle ?? title}>
+              {title}
+            </h2>
+            {onClearScope && (
+              <button
+                type="button"
+                onClick={onClearScope}
+                aria-label="Show everything"
+                title="Show everything"
+                className="shrink-0 rounded-full p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+            {total !== undefined && (
+              <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
+                {assets.length === total ? total : `${assets.length} of ${total}`}
+              </span>
+            )}
+          </div>
           {subtitle && (
             <span className="truncate text-xs text-muted-foreground" title={subtitle}>
               {subtitle}
@@ -180,16 +206,12 @@ export function AssetList({
 
         {banner}
 
-        {/* The field is not part of the resting list: it is here for Find and for as long as a
-            search stands, then it folds away. Collapsed, not unmounted — Find focuses it. */}
-        <div className={cn("relative", searching ? "mt-2" : "h-0 overflow-hidden opacity-0")}>
+        <div className="relative mt-2">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             ref={searchRef}
             value={search}
             onChange={(e) => onSearch(e.target.value)}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
             placeholder={searchPlaceholder}
             className="pl-8"
             onKeyDown={(e) => {
@@ -197,7 +219,7 @@ export function AssetList({
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 listRef.current?.focus();
-                if (selectedId === null && assets[0]) onSelect(assets[0]);
+                if (!assets.some((a) => a.id === selectedId) && assets[0]) onSelect(assets[0]);
               }
               // Escape drops the search and the field with it.
               if (e.key === "Escape") {
@@ -230,7 +252,7 @@ export function AssetList({
       </div>
 
       <div ref={scrollRef} className="scroll-region flex-1">
-        {loading ? (
+        {loading && assets.length === 0 ? (
           <div className="flex flex-col gap-2 p-3">
             {Array.from({ length: 8 }).map((_, i) => (
               <Skeleton key={i} className="h-12 w-full" />
@@ -243,7 +265,11 @@ export function AssetList({
                 <Search />
               </EmptyMedia>
               <EmptyTitle>
-                {filtered ? `No results for ${describeFilter(search, activeTags)}` : "Nothing here"}
+                {search || activeTags.length > 0
+                  ? `No results for ${describeFilter(search, activeTags)}`
+                  : filtered
+                    ? "Nothing here matches"
+                    : "Nothing here"}
               </EmptyTitle>
               <EmptyDescription>
                 {filtered
@@ -261,9 +287,10 @@ export function AssetList({
                   onClick={() => {
                     onSearch("");
                     for (const tag of activeTags) onClearTag(tag);
+                    onClearFilters();
                   }}
                 >
-                  Clear search and filters
+                  Clear filters
                 </Button>
               </EmptyContent>
             )}
@@ -294,6 +321,8 @@ export function AssetList({
                   selected={asset.id === selectedId}
                   load={loadStates?.[asset.id]}
                   uses={useCounts ? (useCounts[asset.id] ?? 0) : undefined}
+                  expansions={expansions}
+                  matched={matchNote(asset, search, songs)}
                   onSelect={() => {
                     // Focus belongs to the list, not the row: one focus ring, and the arrows
                     // keep working after a click.
@@ -318,6 +347,8 @@ function Row({
   selected,
   load,
   uses,
+  expansions,
+  matched,
   onSelect,
 }: {
   /** The virtualizer measures each row, so rows may be any height. */
@@ -329,12 +360,22 @@ function Row({
   load?: LoadState;
   /** Scenes playing this tone; set on tone rows in the explorer. */
   uses?: number;
+  expansions: ExpansionEntry[];
+  /** Why the row matched the search when its name did not. */
+  matched: string;
   onSelect: () => void;
 }) {
   // A scene says what it plays and whether it will; a tone says what it runs on and, in the
   // explorer, how many scenes play it. The rest is a click away in the detail pane.
-  const summary = asset.detail.kind === "scene" ? zoneSummary(asset) : asset.detail.engine;
-  const needs = load && load !== "plays" ? neededExpansion(asset) : "";
+  const summary =
+    matched ||
+    (asset.detail.kind === "scene"
+      ? zoneSummary(asset)
+      : [asset.detail.engine, asset.detail.bank, asset.detail.category]
+          .filter(Boolean)
+          .join(" · "));
+  const needs =
+    load && load !== "plays" ? blockingLabel(neededExpansions(asset, expansions)) : "";
   const mark = load ? LOAD_MARK[load] : null;
 
   return (
@@ -384,7 +425,7 @@ function Row({
                 className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums"
                 title={`Played by ${plural(uses, "scene")}`}
               >
-                {uses}
+                {uses === 0 ? "unused" : `used in ${uses}`}
               </span>
             )}
           </span>

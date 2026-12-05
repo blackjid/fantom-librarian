@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -16,6 +16,8 @@ import {
   message,
   type Asset,
   type ExpansionEntry,
+  type LoadState,
+  type Song,
   type SceneDetail,
   type ZoneDetail,
   type ZoneLink,
@@ -29,6 +31,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { neededExpansions } from "@/lib/needs";
 import { date, note, pan, plural, range, signed } from "@/lib/format";
 
 /**
@@ -41,8 +44,18 @@ export function AssetDetail({
   onOpenTone,
   onOpenScene,
   focusZone,
+  load,
+  expansions,
+  songs,
+  onOpenExpansions,
 }: {
   asset: Asset;
+  /** A scene's mark: whether it sounds as the expansion inventory stands. */
+  load?: LoadState;
+  expansions: ExpansionEntry[];
+  /** Songs this asset is linked to. */
+  songs: Song[];
+  onOpenExpansions: () => void;
   onChanged: () => void;
   /** Open a tone in the explorer, remembering the zone it was opened from. */
   onOpenTone: (toneId: number, zone?: number) => void;
@@ -54,7 +67,14 @@ export function AssetDetail({
 
   return (
     <div className="flex h-full flex-col">
-      <Header asset={asset} onChanged={onChanged} onError={setError} />
+      <Header
+        asset={asset}
+        onChanged={onChanged}
+        onError={setError}
+        load={load}
+        expansions={expansions}
+        songs={songs}
+      />
       {error && (
         <Alert variant="destructive" className="mx-4 mb-2 w-auto">
           <AlertTitle>That change was not saved</AlertTitle>
@@ -69,12 +89,14 @@ export function AssetDetail({
         <TabsList className="mx-4">
           {asset.detail.kind === "scene" && <TabsTrigger value="zones">Zones</TabsTrigger>}
           <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="sources">
-            Sources
-            <Badge variant="secondary" className="ml-1.5 text-[10px]">
-              {asset.sources.length}
-            </Badge>
-          </TabsTrigger>
+          {asset.sources.length > 0 && (
+            <TabsTrigger value="sources">
+              Sources
+              <Badge variant="secondary" className="ml-1.5 text-[10px]">
+                {asset.sources.length}
+              </Badge>
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <div className="scroll-region min-h-0 flex-1">
@@ -91,16 +113,21 @@ export function AssetDetail({
             <TabsContent value="zones" className="m-0 p-4">
               <Zones
                 sceneId={asset.id}
+                asset={asset}
                 detail={asset.detail}
                 onOpenTone={onOpenTone}
                 focusZone={focusZone ?? null}
+                expansions={expansions}
+                onOpenExpansions={onOpenExpansions}
               />
             </TabsContent>
           )}
 
-          <TabsContent value="sources" className="m-0 p-4">
-            <Sources asset={asset} />
-          </TabsContent>
+          {asset.sources.length > 0 && (
+            <TabsContent value="sources" className="m-0 p-4">
+              <Sources asset={asset} />
+            </TabsContent>
+          )}
         </div>
       </Tabs>
     </div>
@@ -111,10 +138,16 @@ function Header({
   asset,
   onChanged,
   onError,
+  load,
+  expansions,
+  songs,
 }: {
   asset: Asset;
   onChanged: () => void;
   onError: (error: string | null) => void;
+  load?: LoadState;
+  expansions: ExpansionEntry[];
+  songs: Song[];
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(asset.fantom_name);
@@ -193,6 +226,7 @@ function Header({
             >
               {asset.kind}
             </Badge>
+            {load && <LoadBadge load={load} asset={asset} expansions={expansions} />}
             {asset.engine && <span>{asset.engine}</span>}
             {asset.detail.kind === "scene" && (
               <>
@@ -231,6 +265,12 @@ function Header({
               </>
             )}
           </div>
+          {songs.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Songs:{" "}
+              {songs.map((song) => (song.artist ? `${song.title} (${song.artist})` : song.title)).join(", ")}
+            </p>
+          )}
         </div>
 
         <Button
@@ -251,6 +291,33 @@ function Header({
         </Button>
       </div>
     </div>
+  );
+}
+
+/** A scene's verdict, in words: plays, load an owned expansion, or needs one not owned. */
+function LoadBadge({
+  load,
+  asset,
+  expansions,
+}: {
+  load: LoadState;
+  asset: Asset;
+  expansions: ExpansionEntry[];
+}) {
+  const blocked = neededExpansions(asset, expansions)
+    .filter((n) => n.state !== "loaded")
+    .map((n) => n.code)
+    .join(", ");
+  const [mark, text, className] =
+    load === "plays"
+      ? ["●", "Plays", "text-emerald-500"]
+      : load === "loadable"
+        ? ["◐", `Load ${blocked}`.trim(), "text-amber-500"]
+        : ["○", `Needs ${blocked}`.trim(), "text-destructive"];
+  return (
+    <Badge variant="outline" className={className}>
+      {mark} {text}
+    </Badge>
   );
 }
 
@@ -517,6 +584,11 @@ function UsedIn({
 }) {
   const [uses, setUses] = useState<{ scene: Asset; zones: number[] }[] | null>(null);
   const [total, setTotal] = useState(0);
+  const [loads, setLoads] = useState<Record<number, LoadState>>({});
+
+  useEffect(() => {
+    api.sceneLoadStates().then(setLoads).catch(() => {});
+  }, [toneId]);
 
   useEffect(() => {
     let live = true;
@@ -549,6 +621,17 @@ function UsedIn({
                 onClick={() => onOpenScene(scene.id, zones[0])}
                 className="inline-flex items-center gap-1 text-sm underline-offset-2 hover:underline"
               >
+                <span
+                  className={cn(
+                    loads[scene.id] === "loadable"
+                      ? "text-amber-500"
+                      : loads[scene.id] === "missing"
+                        ? "text-destructive"
+                        : "text-emerald-500",
+                  )}
+                >
+                  {loads[scene.id] === "loadable" ? "◐" : loads[scene.id] === "missing" ? "○" : "●"}
+                </span>
                 {scene.fantom_name}
                 <ArrowUpRight className="size-3.5 text-muted-foreground" />
                 <span className="text-xs text-muted-foreground">
@@ -625,20 +708,34 @@ function ToneCell({
   );
 }
 
+/** Columns that give way first when the pane is narrow. */
+const LOW = ["pan", "tr", "oct", "ch"];
+const WIDE = "hidden min-[1500px]:table-cell";
+
 function Zones({
   sceneId,
   detail,
   onOpenTone,
   focusZone,
+  asset,
+  expansions,
+  onOpenExpansions,
 }: {
   sceneId: number;
   detail: SceneDetail;
   onOpenTone: (toneId: number, zone: number) => void;
   focusZone: number | null;
+  asset: Asset;
+  expansions: ExpansionEntry[];
+  onOpenExpansions: () => void;
 }) {
   const { zones, groups } = detail;
   const [links, setLinks] = useState<Record<number, ZoneLink>>({});
-  const [expansions, setExpansions] = useState<ExpansionEntry[]>([]);
+  const focusRef = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    focusRef.current?.scrollIntoView({ block: "center" });
+  }, [focusZone, sceneId]);
+  const needs = neededExpansions(asset, expansions).filter((n) => n.state !== "loaded");
 
   useEffect(() => {
     let live = true;
@@ -646,10 +743,6 @@ function Zones({
     api
       .zoneLinksForScene(sceneId)
       .then((found) => live && setLinks(Object.fromEntries(found.map((l) => [l.zone, l]))))
-      .catch(() => {});
-    api
-      .listExpansions()
-      .then((found) => live && setExpansions(found))
       .catch(() => {});
     return () => {
       live = false;
@@ -677,6 +770,23 @@ function Zones({
 
   return (
     <div className="flex flex-col gap-4">
+      {needs.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {needs.map((n) => (
+            <span key={n.code} className="mr-3 inline-block">
+              <span className="font-mono text-foreground">Needs {n.code}</span> ·{" "}
+              {n.state === "owned" ? "owned, not loaded" : "not owned"}
+            </span>
+          ))}
+          <button
+            type="button"
+            onClick={onOpenExpansions}
+            className="underline underline-offset-2 hover:text-foreground"
+          >
+            Open Expansions
+          </button>
+        </p>
+      )}
       {groups.length > 0 && (
         <section className="flex flex-col gap-2">
           <div className="flex flex-col gap-0.5">
@@ -710,7 +820,13 @@ function Zones({
           <tr>
             {["#", "state", "grp", "engine", "bank", "tone", "key", "vel", "lvl", "pan", "tr", "oct", "ch", "arp"].map(
               (head) => (
-                <th key={head} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">
+                <th
+                  key={head}
+                  className={cn(
+                    "px-2 py-1.5 text-left font-medium whitespace-nowrap",
+                    LOW.includes(head) && "hidden min-[1500px]:table-cell",
+                  )}
+                >
                   {head}
                 </th>
               ),
@@ -721,6 +837,7 @@ function Zones({
           {zones.map((zone) => (
             <Fragment key={zone.number}>
             <tr
+              ref={focusZone === zone.number ? focusRef : undefined}
               className={cn(
                 // An unused zone still holds real values, so it stays legible: `muted-foreground`
                 // against `foreground` is hierarchy enough without a second opacity layer.
@@ -758,10 +875,10 @@ function Zones({
                 {range(zone.velocity_low, zone.velocity_high)}
               </td>
               <td className="px-2 py-1 tabular-nums">{zone.level}</td>
-              <td className="px-2 py-1">{pan(zone.pan)}</td>
-              <td className="px-2 py-1 tabular-nums">{signed(zone.transpose)}</td>
-              <td className="px-2 py-1 tabular-nums">{signed(zone.octave)}</td>
-              <td className="px-2 py-1 tabular-nums">{zone.midi_channel}</td>
+              <td className={cn("px-2 py-1", WIDE)}>{pan(zone.pan)}</td>
+              <td className={cn("px-2 py-1 tabular-nums", WIDE)}>{signed(zone.transpose)}</td>
+              <td className={cn("px-2 py-1 tabular-nums", WIDE)}>{signed(zone.octave)}</td>
+              <td className={cn("px-2 py-1 tabular-nums", WIDE)}>{zone.midi_channel}</td>
               <td className="px-2 py-1">{zone.arpeggio ? "on" : "—"}</td>
             </tr>
             {waitingOn(zone) && (

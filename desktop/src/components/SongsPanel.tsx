@@ -1,6 +1,8 @@
-import { useState } from "react";
-import { Music4, Plus, Trash2, Unlink } from "lucide-react";
-import { api, message, type Asset, type Song } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { Music4, Plus, Search, Trash2, Unlink } from "lucide-react";
+import { api, message, type Asset, type LoadState, type Song } from "@/lib/api";
+import { LOAD_MARK } from "@/components/AssetList";
+import { worstLoad } from "@/lib/needs";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,22 +36,31 @@ export function SongsPanel({
   selectedId,
   onSelect,
   onChanged,
-  linkTarget,
+  loadStates,
   onOpenTone,
   onOpenScene,
 }: {
   songs: Song[];
   selectedId: number | null;
-  onSelect: (song: Song | null) => void;
+  onSelect: (id: number | null) => void;
   onChanged: () => void;
-  /** The asset selected in the library, offered as a one-click link. */
-  linkTarget: Asset | null;
+  /** Each scene's mark, so a song can say whether its scenes will play. */
+  loadStates: Record<number, LoadState>;
   /** A linked tone opens in the tone explorer, a linked scene in the library. */
   onOpenTone: (id: number) => void;
   onOpenScene: (id: number) => void;
 }) {
   const [creating, setCreating] = useState(false);
+  const [search, setSearch] = useState("");
+  const [noScene, setNoScene] = useState(false);
   const selected = songs.find((song) => song.id === selectedId) ?? null;
+  const sceneLinks = (song: Song) => song.links.filter((l) => l.asset_kind === "scene");
+  const q = search.trim().toLowerCase();
+  const shown = songs.filter(
+    (song) =>
+      (!noScene || sceneLinks(song).length === 0) &&
+      (!q || `${song.title} ${song.artist}`.toLowerCase().includes(q)),
+  );
 
   return (
     <div className="surface flex h-full min-w-0 flex-1 overflow-hidden rounded-2xl bg-panel">
@@ -61,6 +72,43 @@ export function SongsPanel({
             New
           </Button>
         </div>
+        {songs.length > 0 && (
+          <div className="flex flex-col gap-2 border-b p-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search songs…"
+                aria-label="Search songs"
+                className="pl-8"
+              />
+            </div>
+            <div className="flex gap-1">
+              {(
+                [
+                  [false, "All"],
+                  [true, "No scene"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={noScene === value}
+                  onClick={() => setNoScene(value)}
+                  className={cn(
+                    "rounded-md border px-2 py-1 text-xs transition-colors",
+                    noScene === value
+                      ? "border-transparent bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:bg-accent",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="scroll-region flex-1">
           {songs.length === 0 ? (
             <p className="p-4 text-xs text-muted-foreground">
@@ -69,20 +117,35 @@ export function SongsPanel({
             </p>
           ) : (
             <ul className="p-1.5">
-              {songs.map((song) => (
+              {shown.map((song) => {
+                const worst = worstLoad(sceneLinks(song).map((l) => loadStates[l.asset_id]));
+                const mark = worst ? LOAD_MARK[worst] : null;
+                return (
                 <li key={song.id}>
                   <button
                     type="button"
                     onClick={() => {
                       setCreating(false);
-                      onSelect(song);
+                      onSelect(song.id);
                     }}
                     className={cn(
                       "flex w-full flex-col gap-0.5 rounded-md px-2 py-2 text-left transition-colors",
                       song.id === selectedId ? "bg-accent" : "hover:bg-accent/50",
                     )}
                   >
-                    <span className="truncate text-sm font-medium">{song.title}</span>
+                    <span className="flex items-center gap-2">
+                      {mark && (
+                        <span className={cn("shrink-0 text-sm", mark.className)} title={mark.label}>
+                          {mark.mark}
+                        </span>
+                      )}
+                      <span className="truncate text-sm font-medium">{song.title}</span>
+                      {!worst && (
+                        <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
+                          no scene
+                        </span>
+                      )}
+                    </span>
                     <span className="truncate text-xs text-muted-foreground">
                       {[song.artist, song.song_key].filter(Boolean).join(" · ") || "—"}
                     </span>
@@ -93,7 +156,11 @@ export function SongsPanel({
                     )}
                   </button>
                 </li>
-              ))}
+                );
+              })}
+              {shown.length === 0 && (
+                <li className="p-3 text-xs text-muted-foreground">No songs match.</li>
+              )}
             </ul>
           )}
         </div>
@@ -105,14 +172,14 @@ export function SongsPanel({
             onDone={(created) => {
               setCreating(false);
               onChanged();
-              if (created) onSelect(null);
+              if (created !== null) onSelect(created);
             }}
           />
         ) : selected ? (
           <SongDetail
             song={selected}
             onChanged={onChanged}
-            linkTarget={linkTarget}
+            loadStates={loadStates}
             onOpenTone={onOpenTone}
             onOpenScene={onOpenScene}
             onDeleted={() => {
@@ -138,7 +205,7 @@ export function SongsPanel({
   );
 }
 
-function SongForm({ onDone }: { onDone: (created: boolean) => void }) {
+function SongForm({ onDone }: { onDone: (created: number | null) => void }) {
   const [title, setTitle] = useState("");
   const [artist, setArtist] = useState("");
   const [key, setKey] = useState("");
@@ -148,15 +215,20 @@ function SongForm({ onDone }: { onDone: (created: boolean) => void }) {
   async function save() {
     setError(null);
     try {
-      await api.createSong({ title, artist, song_key: key, notes });
-      onDone(true);
+      onDone(await api.createSong({ title, artist, song_key: key, notes }));
     } catch (e) {
       setError(message(e));
     }
   }
 
   return (
-    <div className="flex flex-col gap-4 p-6">
+    <form
+      className="flex flex-col gap-4 p-6"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
       <h2 className="text-lg font-semibold">New song</h2>
       <FieldGroup>
         <Field>
@@ -188,12 +260,12 @@ function SongForm({ onDone }: { onDone: (created: boolean) => void }) {
       )}
 
       <div className="flex gap-2">
-        <Button onClick={save}>Create song</Button>
-        <Button variant="ghost" onClick={() => onDone(false)}>
+        <Button type="submit">Create song</Button>
+        <Button type="button" variant="ghost" onClick={() => onDone(null)}>
           Cancel
         </Button>
       </div>
-    </div>
+    </form>
   );
 }
 
@@ -201,20 +273,17 @@ function SongDetail({
   song,
   onChanged,
   onDeleted,
-  linkTarget,
+  loadStates,
   onOpenTone,
   onOpenScene,
 }: {
   song: Song;
   onChanged: () => void;
   onDeleted: () => void;
-  linkTarget: Asset | null;
+  loadStates: Record<number, LoadState>;
   onOpenTone: (id: number) => void;
   onOpenScene: (id: number) => void;
 }) {
-  const alreadyLinked = linkTarget
-    ? song.links.some((link) => link.asset_id === linkTarget.id)
-    : false;
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -301,9 +370,21 @@ function SongDetail({
                   key={link.asset_id}
                   className="flex items-center gap-2 rounded-md border px-3 py-2"
                 >
-                  <Badge variant="outline" className="shrink-0 text-[10px]">
-                    {link.asset_kind}
-                  </Badge>
+                  {link.asset_kind === "scene" ? (
+                    <span
+                      className={cn(
+                        "shrink-0 text-sm",
+                        LOAD_MARK[loadStates[link.asset_id] ?? "plays"].className,
+                      )}
+                      title={LOAD_MARK[loadStates[link.asset_id] ?? "plays"].label}
+                    >
+                      {LOAD_MARK[loadStates[link.asset_id] ?? "plays"].mark}
+                    </span>
+                  ) : (
+                    <Badge variant="outline" className="shrink-0 text-[10px]">
+                      {link.asset_kind}
+                    </Badge>
+                  )}
                   <button
                     type="button"
                     className="truncate text-sm font-medium underline-offset-2 hover:underline"
@@ -335,19 +416,67 @@ function SongDetail({
             </ul>
           )}
 
-          {linkTarget && !alreadyLinked && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="self-start"
-              onClick={() => void run(() => api.linkSong(song.id, linkTarget.id), onChanged)}
-            >
-              <Plus data-icon="inline-start" />
-              Link “{linkTarget.fantom_name}”
-            </Button>
-          )}
+          <ScenePicker
+            linked={song.links.map((l) => l.asset_id)}
+            onPick={(scene) => void run(() => api.linkSong(song.id, scene.id), onChanged)}
+          />
         </section>
       </div>
+    </div>
+  );
+}
+
+/** Link a scene: type to search the library, click a result. */
+function ScenePicker({ linked, onPick }: { linked: number[]; onPick: (scene: Asset) => void }) {
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<Asset[]>([]);
+
+  useEffect(() => {
+    if (!query.trim()) return setFound([]);
+    let live = true;
+    const timer = setTimeout(() => {
+      api
+        .listAssets({ search: query, kind: "scene", limit: 12 })
+        .then((rows) => live && setFound(rows))
+        .catch(() => {});
+    }, 150);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [query]);
+
+  const options = found.filter((scene) => !linked.includes(scene.id));
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="relative">
+        <Plus className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Link a scene…"
+          aria-label="Link a scene"
+          className="pl-8"
+        />
+      </div>
+      {options.length > 0 && (
+        <ul className="flex flex-col rounded-md border p-1">
+          {options.map((scene) => (
+            <li key={scene.id}>
+              <button
+                type="button"
+                className="w-full truncate rounded px-2 py-1 text-left text-sm hover:bg-accent"
+                onClick={() => {
+                  onPick(scene);
+                  setQuery("");
+                }}
+              >
+                {scene.fantom_name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
