@@ -1,9 +1,46 @@
 import { useEffect, useState } from "react";
-import { ArrowUpRight, Check, Copy, Search } from "lucide-react";
+import { ArrowUpRight, Check, Copy, Search, TriangleAlert } from "lucide-react";
+import { ColHeader } from "@/components/ColHeader";
 import { api, type Asset, type ZoneDetail, type ZoneLink } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { neededCodes, zoneAddress } from "@/components/ZoneColumn";
 import { categoryName, note, pan, plural, range, signed } from "@/lib/format";
+
+/** `PR-A 0189`: where a built-in tone sits on the panel. */
+export function tonePrefix(tone: Asset): string {
+  if (tone.detail.kind !== "tone") return "";
+  const { bank, address } = tone.detail;
+  return bank && address ? `${bank} ${String(address.pc + 1).padStart(4, "0")}` : (bank ?? "");
+}
+
+/** FANTOM parameter cells: the label above, the value below, hairlines between. */
+export function Cells({ cells, columns }: { cells: { label: string; value: string }[]; columns: number }) {
+  return (
+    <dl
+      className="grid border-t border-l"
+      style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+    >
+      {cells.map((c) => (
+        <div key={c.label} className="min-w-0 border-r border-b px-2 py-1.5">
+          <dt className="text-[10px] leading-3 tracking-wide text-muted-foreground uppercase">{c.label}</dt>
+          <dd className="truncate font-mono text-xs leading-4" title={c.value}>
+            {c.value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** The three identity cells of a tone: type, bank, category. */
+export function toneCells(tone: Asset | null, fallback: { engine: string; bank: string }) {
+  const d = tone?.detail.kind === "tone" ? tone.detail : null;
+  return [
+    { label: "Type", value: d?.engine ?? fallback.engine },
+    { label: "Bank", value: d?.bank ?? fallback.bank },
+    { label: "Category", value: d?.category ? categoryName(d.category) : "—" },
+  ];
+}
 
 const SHOWN_SCENES = 12;
 
@@ -48,33 +85,32 @@ export function UsedIn({
   }, [toneId]);
 
   return (
-    <section className="flex flex-col gap-1.5">
-      <h3 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+    <section className="flex flex-col gap-1">
+      <h3 className="text-[11px] font-medium text-muted-foreground">
         Used in {plural(uses === null ? 0 : total, "scene")}
       </h3>
       {uses === null ? null : uses.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No scene plays this tone.</p>
+        <p className="text-xs text-muted-foreground">No scene plays this tone.</p>
       ) : (
-        <ul className="flex flex-col">
+        <ul className="-mx-3 flex flex-col">
           {uses.map(({ scene, zones }) => (
             <li key={scene.id}>
               <button
                 type="button"
                 data-nav
                 onClick={() => onOpenScene(scene.id, zones[0]!)}
-                className="group flex w-full items-baseline gap-2 rounded-md px-2 py-1 -mx-2 text-left text-sm outline-none hover:bg-accent/50 focus-visible:bg-accent"
+                className="group flex h-7 w-full items-center gap-2 px-3 text-left text-[13px] outline-none focus-visible:bg-cursor focus-visible:text-cursor-foreground"
               >
                 <span className="truncate">{scene.fantom_name}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {scene.id === currentScene && "this scene · "}zone{zones.length === 1 ? "" : "s"}{" "}
-                  {zones.join(", ")}
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground group-hover:text-foreground group-focus-visible:text-cursor-foreground/85">
+                  {scene.id === currentScene && "this scene · "}Z{zones.join(",")}
                 </span>
-                <ArrowUpRight className="ml-auto size-3.5 shrink-0 self-center text-muted-foreground" />
+                <ArrowUpRight className="ml-auto size-3.5 shrink-0 opacity-0 group-hover:opacity-70 group-focus-visible:opacity-100" />
               </button>
             </li>
           ))}
           {total > uses.length && (
-            <li className="py-1 text-xs text-muted-foreground">and {total - uses.length} more</li>
+            <li className="px-3 py-1 text-[11px] text-muted-foreground">and {total - uses.length} more</li>
           )}
         </ul>
       )}
@@ -122,8 +158,8 @@ export function TonePane({
   if (!zone || !scene) {
     return (
       <>
-        <h2 className="p-3 text-sm font-medium">Tone</h2>
-        <p className="px-4 py-2 text-sm text-muted-foreground">Select a zone to see its tone.</p>
+        <ColHeader title="Tone" />
+        <p className="px-3 py-2 text-xs text-muted-foreground">Select a zone to see its tone.</p>
       </>
     );
   }
@@ -163,14 +199,14 @@ export function TonePane({
 
   return (
     <div onKeyDown={onKeyDown} className="flex min-h-0 flex-1 flex-col">
-      <h2 className="p-3 text-sm font-medium">Tone</h2>
+      <ColHeader title="Tone" meta={`Zone ${zone.number}`} />
       <div className="scroll-region min-h-0 flex-1">
-        <div className="flex flex-col gap-5 px-4 pt-1 pb-4">
-          <section className="flex flex-col gap-1">
+        <div className="flex flex-col gap-4 px-3 py-3">
+          <section className="flex flex-col gap-2.5">
             {unresolved ? (
               <>
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-base font-semibold" data-selectable>
+                  <span className="font-mono text-[15px] font-medium" data-selectable>
                     {address}
                   </span>
                   <Button
@@ -188,28 +224,34 @@ export function TonePane({
                     {copied ? <Check /> : <Copy />}
                   </Button>
                 </div>
-                <p className="text-sm text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {absent ? "Not in this scene’s file" : "Not in your library"}
                 </p>
               </>
             ) : (
               <>
-                <h3 className="flex items-baseline gap-1.5 text-base font-semibold" data-selectable>
+                <h3 className="flex items-baseline gap-2 text-[15px] leading-5 font-medium" data-selectable>
+                  {tone && (
+                    <span className="shrink-0 font-mono text-[11px] font-normal text-muted-foreground">
+                      {tonePrefix(tone)}
+                    </span>
+                  )}
                   {probable && (
                     <span className="font-normal text-muted-foreground" title="Matched by name; it may not be the tone this zone plays">
                       ≈
                     </span>
                   )}
-                  <span className="truncate">{zone.tone}</span>
+                  <span className="truncate" title={zone.tone}>{zone.tone}</span>
                   {link?.archived && (
                     <span className="shrink-0 text-xs font-normal text-muted-foreground">archived</span>
                   )}
                 </h3>
-                <p className="min-h-4 text-xs text-muted-foreground">
-                  {tone ? toneLine(tone) : `${zone.engine} · ${zone.bank}`}
-                </p>
+                <Cells cells={toneCells(tone, zone)} columns={3} />
                 {needs && (
-                  <p className="text-xs text-warn">⚠ Needs expansion {zone.bank}</p>
+                  <p className="flex items-center gap-1.5 text-xs text-warn">
+                    <TriangleAlert className="size-3 shrink-0" aria-hidden />
+                    Needs expansion {zone.bank}
+                  </p>
                 )}
                 {probable && (
                   <p className="text-xs text-muted-foreground">
@@ -223,37 +265,29 @@ export function TonePane({
           <Button variant="outline" size="sm" data-nav className="self-start" onClick={onBrowse}>
             <Search data-icon="inline-start" />
             Browse similar tones
-            <kbd className="ml-1 font-mono text-[10px] text-muted-foreground">B</kbd>
+            <kbd className="ml-1 rounded-[2px] border px-1 font-mono text-[10px] leading-4 text-muted-foreground">B</kbd>
           </Button>
 
-          <section className="flex flex-col gap-1.5">
-            <h3 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
-              Zone {zone.number}
-            </h3>
-            <dl className="grid grid-cols-[auto_1fr_auto_1fr] gap-x-4 gap-y-1 text-sm">
-              <Setting name="Key" value={`${note(zone.key_low)}–${note(zone.key_high)}`} />
-              <Setting name="Velocity" value={range(zone.velocity_low, zone.velocity_high)} />
-              <Setting name="Level" value={String(zone.level)} />
-              <Setting name="Pan" value={pan(zone.pan)} />
-              <Setting name="Transpose" value={signed(zone.transpose)} />
-              <Setting name="Octave" value={signed(zone.octave)} />
-              <Setting name="Channel" value={String(zone.midi_channel)} />
-              <Setting name="Arpeggio" value={zone.arpeggio ? "on" : "off"} />
-            </dl>
+          <section className="flex flex-col gap-1">
+            <h3 className="text-[11px] font-medium text-muted-foreground">Zone {zone.number}</h3>
+            <Cells
+              columns={4}
+              cells={[
+                { label: "Key", value: `${note(zone.key_low)}–${note(zone.key_high)}` },
+                { label: "Vel", value: range(zone.velocity_low, zone.velocity_high) },
+                { label: "Lev", value: String(zone.level) },
+                { label: "Pan", value: pan(zone.pan) },
+                { label: "Trans", value: signed(zone.transpose) },
+                { label: "Oct", value: signed(zone.octave) },
+                { label: "Ch", value: String(zone.midi_channel) },
+                { label: "Arp", value: zone.arpeggio ? "on" : "off" },
+              ]}
+            />
           </section>
 
           {toneId !== null && <UsedIn toneId={toneId} onOpenScene={onOpenScene} currentScene={scene.id} />}
         </div>
       </div>
     </div>
-  );
-}
-
-function Setting({ name, value }: { name: string; value: string }) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{name}</dt>
-      <dd className="font-mono tabular-nums">{value}</dd>
-    </>
   );
 }

@@ -1,13 +1,18 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
+    --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
     --color-sidebar-accent: var(--sidebar-accent);
     --color-sidebar-foreground: var(--sidebar-foreground);
@@ -91,79 +96,64 @@
 }
 
 /* ---------------------------------------------------------------------------------------------
-   The librarian's own colour.
-
-   Two hues carry meaning and nothing else does: amber for scenes, cyan for tones. They appear on
-   the kind icon, the kind label, and the rail down a selected row — never as a fill, never as a
-   glow. Everything structural stays neutral so a list of a thousand sounds reads as a list.
+   Hardware panel, flat and square. One state, one cue: the cursor is a solid fill, the unfocused
+   column's selection is a neutral standby fill. Colour carries meaning only: cursor, expansion
+   warning, and the data hues (amber scene, cyan tone). The window is `<html class="dark">` by
+   default; the root tokens are the light theme.
    --------------------------------------------------------------------------------------------- */
 
 :root {
+    --radius: 3px;
     --scene: oklch(0.55 0.13 62);
     --tone: oklch(0.53 0.09 220);
-    /* Needs-expansion warning: amber-700 on the light ground, amber-500 on dark. */
     --warn: oklch(0.5 0.14 55);
-    /* A warm neutral ground, so the two accents sit on something rather than float on grey. The
-       text is tinted to the same anchor: warm ground under untinted grey type reads wrong in a
-       way most people cannot name, and a pure-white surface reads synthetic. */
-    --card: oklch(0.995 0.003 80);
-    --popover: oklch(0.995 0.003 80);
-    --foreground: oklch(0.2 0.008 80);
-    --card-foreground: oklch(0.2 0.008 80);
-    --popover-foreground: oklch(0.2 0.008 80);
-    --muted-foreground: oklch(0.556 0.01 80);
-    --primary: oklch(0.52 0.13 62);
-    --primary-foreground: oklch(0.99 0.005 80);
-    --ring: oklch(0.62 0.11 62);
-    --sidebar: oklch(0.965 0.004 80);
-    --sidebar-foreground: oklch(0.2 0.008 80);
-    /* Three grounds, one ramp: the window itself, the list resting on it, the detail resting on
-       the list. Nothing else in the app is allowed a surface of its own. */
-    --background: oklch(0.965 0.004 80);
-    --panel: oklch(0.982 0.003 80);
-    --panel-raised: oklch(0.997 0.002 80);
-    --surface-edge: oklch(0.2 0.008 80 / 6%);
-    --surface-highlight: oklch(1 0 0 / 50%);
-    --surface-shadow:
-        0 1px 1px oklch(0.2 0.02 80 / 0.04), 0 6px 20px -16px oklch(0.2 0.02 80 / 0.12);
+    --background: oklch(0.955 0.002 250);
+    --panel: oklch(0.985 0.001 250);
+    --card: oklch(0.985 0.001 250);
+    --popover: oklch(0.985 0.001 250);
+    --foreground: oklch(0.18 0.005 250);
+    --card-foreground: oklch(0.18 0.005 250);
+    --popover-foreground: oklch(0.18 0.005 250);
+    --muted-foreground: oklch(0.45 0.01 250);
+    --muted: oklch(0.93 0.003 250);
+    --accent: oklch(0.93 0.003 250);
+    --border: oklch(0.18 0.005 250 / 14%);
+    --input: oklch(0.18 0.005 250 / 30%);
+    --primary: oklch(0.22 0.005 250);
+    --primary-foreground: oklch(0.985 0 0);
+    --cursor: oklch(0.55 0.18 28);
+    --cursor-foreground: oklch(1 0 0);
+    --sel-idle: oklch(0.88 0.003 250);
+    --ring: var(--cursor);
+    --sidebar: oklch(0.955 0.002 250);
 }
 
-/* The window ships dark (`<html class="dark">`); the light tokens above are what a theme switch
-   would turn on, kept in step so that switch stays a one-line change. */
 .dark {
     --scene: oklch(0.78 0.12 68);
     --tone: oklch(0.76 0.09 218);
     --warn: oklch(0.769 0.188 70);
-    --background: oklch(0.16 0.005 70);
-    --card: oklch(0.21 0.006 70);
-    --popover: oklch(0.21 0.006 70);
-    --primary: oklch(0.78 0.12 68);
-    --primary-foreground: oklch(0.2 0.02 70);
-    --ring: oklch(0.6 0.08 68);
-    --sidebar: oklch(0.185 0.005 70);
-    --panel: oklch(0.205 0.005 70);
-    --panel-raised: oklch(0.245 0.006 70);
-    /* A surface is told from the one under it by its edge, not by its fill: a hairline, a light
-       caught along its top, and a shadow it sits in. */
-    --surface-edge: oklch(1 0 0 / 5%);
-    --surface-highlight: oklch(1 0 0 / 3.5%);
-    --surface-shadow: 0 1px 1px oklch(0 0 0 / 0.16), 0 6px 20px -16px oklch(0 0 0 / 0.4);
-    --muted: oklch(0.26 0.005 70);
-    --accent: oklch(0.27 0.006 70);
-    --sidebar-accent: oklch(0.27 0.008 68);
-    /* Ink carries the anchor too, and stops short of white — 0.985 neutral over a warm ground is
-       the flat-grey tell, and reads colder than everything it sits on. */
-    --foreground: oklch(0.95 0.006 70);
-    --card-foreground: oklch(0.95 0.006 70);
-    --popover-foreground: oklch(0.95 0.006 70);
-    --secondary-foreground: oklch(0.95 0.006 70);
-    --accent-foreground: oklch(0.95 0.006 70);
-    --sidebar-foreground: oklch(0.95 0.006 70);
-    --sidebar-accent-foreground: oklch(0.95 0.006 70);
-    --muted-foreground: oklch(0.708 0.008 70);
-    /* A control's edge is not a divider: WCAG asks 3:1 where an input begins. `--border` stays
-       at 10%, for structure. */
+    --background: oklch(0.15 0.004 70);
+    --panel: oklch(0.185 0.004 70);
+    --card: oklch(0.185 0.004 70);
+    --popover: oklch(0.2 0.004 70);
+    --foreground: oklch(0.93 0.004 70);
+    --card-foreground: oklch(0.93 0.004 70);
+    --popover-foreground: oklch(0.93 0.004 70);
+    --secondary-foreground: oklch(0.93 0.004 70);
+    --accent-foreground: oklch(0.93 0.004 70);
+    --muted-foreground: oklch(0.7 0.006 70);
+    --muted: oklch(0.25 0.004 70);
+    --accent: oklch(0.25 0.004 70);
+    --border: oklch(1 0 0 / 9%);
+    /* A control's edge is not a divider: WCAG asks 3:1 where an input begins. */
     --input: oklch(1 0 0 / 34%);
+    --primary: oklch(0.93 0.004 70);
+    --primary-foreground: oklch(0.18 0.004 70);
+    --cursor: oklch(0.58 0.17 28);
+    --cursor-foreground: oklch(1 0 0);
+    --sel-idle: oklch(0.27 0.004 70);
+    --ring: var(--cursor);
+    --sidebar: oklch(0.15 0.004 70);
 }
 
 @theme inline {
@@ -171,7 +161,9 @@
     --color-tone: var(--tone);
     --color-warn: var(--warn);
     --color-panel: var(--panel);
-    --color-panel-raised: var(--panel-raised);
+    --color-cursor: var(--cursor);
+    --color-cursor-foreground: var(--cursor-foreground);
+    --color-sel-idle: var(--sel-idle);
 }
 
 @layer base {
@@ -183,6 +175,9 @@
     }
   html {
     @apply font-sans;
+    }
+  .font-mono, kbd, code {
+    font-variant-numeric: tabular-nums;
     }
 
   /* Motion is opt-in; neither the component registry nor tw-animate-css ships a guard. */
@@ -250,7 +245,7 @@
   .scroll-region-x::-webkit-scrollbar-thumb {
     background-color: color-mix(in oklch, var(--foreground) 22%, transparent);
     border: 3px solid transparent;
-    border-radius: 9999px;
+    border-radius: 0;
     background-clip: content-box;
   }
 
@@ -261,27 +256,65 @@
 }
 
 @layer components {
-  /* Panels and the cards inside them. The highlight is inset so it follows the corner radius. */
+  /* A panel is a hairline box; there is no raised surface. */
   .surface {
-    border: 1px solid var(--surface-edge);
-    box-shadow:
-      inset 0 1px 0 0 var(--surface-highlight),
-      var(--surface-shadow);
+    border: 1px solid var(--border);
   }
 }
 
-/* The row a Back lands on: a ring and tint that fade, so the eye finds it and then lets it go. */
+/* Unlayered on purpose: the selection model must beat text-colour utilities on spans inside a row.
+   The selection model. A list's rows read `data-selected`; the column (or dialog list) carries
+   `data-focused`. Focused: solid cursor fill. Otherwise: neutral standby fill. */
+.sel-row[data-selected="true"] {
+  background-color: var(--sel-idle);
+}
+.group\/col[data-focused="true"] .sel-row[data-selected="true"] {
+  background-color: var(--cursor);
+  color: var(--cursor-foreground);
+}
+.group\/col[data-focused="true"] .sel-row[data-selected="true"] .sel-muted {
+  color: var(--cursor-foreground);
+}
+.group\/col[data-focused="true"] .sel-row[data-selected="true"] .sel-warn {
+  color: var(--cursor-foreground);
+}
+/* Mini keyboards: --lit-c and --lit-a come from the zone's state. */
+.keystrip {
+  --lit-w: color-mix(in oklch, var(--lit-c) var(--lit-a), transparent);
+  --w-mid: color-mix(in oklch, var(--tone) 18%, transparent);
+  --w-out: color-mix(in oklch, var(--foreground) 9%, transparent);
+  --b-in: color-mix(in oklch, var(--lit-w), black 40%);
+  --b-out: color-mix(in oklch, var(--background) 70%, transparent);
+}
+.group\/col[data-focused="true"] .sel-row[data-selected="true"] .keystrip {
+  --lit-c: var(--cursor-foreground) !important;
+  --w-mid: color-mix(in oklch, var(--cursor-foreground) 35%, transparent);
+  --w-out: color-mix(in oklch, var(--cursor-foreground) 15%, transparent);
+  --b-in: color-mix(in oklch, var(--cursor), black 55%);
+  --b-out: color-mix(in oklch, var(--cursor), black 45%);
+}
+.sel-row:not([data-selected="true"]):hover .sel-muted {
+  color: var(--foreground);
+}
+
+/* The row a Back lands on: a brief standby-grey fill that fades. */
 @keyframes zone-flash {
   0%,
   55% {
-    background-color: color-mix(in oklab, var(--primary) 28%, transparent);
-    box-shadow: inset 3px 0 0 var(--primary);
+    background-color: color-mix(in oklab, var(--foreground) 14%, transparent);
   }
   100% {
     background-color: transparent;
-    box-shadow: inset 3px 0 0 transparent;
   }
 }
 .zone-flash {
   animation: zone-flash 2s ease-out;
+}
+
+@layer base {
+  /* Real controls get a 1px square ring; lists use the cursor fill instead. */
+  :where(button, input, select, textarea, [role="tab"]):focus-visible {
+    outline: 1px solid var(--ring);
+    outline-offset: 1px;
+  }
 }
