@@ -1,25 +1,21 @@
-import type { Asset, ExpansionEntry, Holding, LoadState, Song } from "@/lib/api";
+import type { Asset, LoadInfo, LoadState, NeededCode, Song } from "@/lib/api";
 
-export interface Need {
-  code: string;
-  state: Holding;
+/** What an asset that names no expansion reads as: the backend leaves it out. */
+const PLAYS: LoadInfo = { kind: "scene", state: "plays", codes: [] };
+
+/** One asset's verdict and the codes behind it, from the backend's own rule. */
+export function infoOf(infos: Record<number, LoadInfo>, id: number): LoadInfo {
+  return infos[id] ?? PLAYS;
 }
 
-/**
- * Every known expansion a scene plays: bank zones by their bank code, and wave expansions the
- * bundled tones' partials read from. Codes the inventory does not list are left out.
- */
-export function neededExpansions(asset: Asset, entries: ExpansionEntry[]): Need[] {
-  if (asset.detail.kind !== "scene") return [];
-  const codes = new Set<string>();
-  for (const zone of asset.detail.zones) if (zone.state !== "unused") codes.add(zone.bank);
-  for (const wave of asset.detail.requirements.wave_expansions) if (wave.product) codes.add(wave.product);
-  return entries.filter((e) => codes.has(e.code)).map((e) => ({ code: e.code, state: e.state }));
+/** The codes that keep an asset from playing: any that is not loaded. */
+export function blocking(info: LoadInfo): NeededCode[] {
+  return info.codes.filter((n) => n.holding !== "loaded");
 }
 
-/** The needs that keep a scene from playing, as one short label: `EXZ005 +1`. */
-export function blockingLabel(needs: Need[]): string {
-  const blocked = needs.filter((n) => n.state !== "loaded").map((n) => n.code);
+/** The blocking codes as one short label: `EXZ005 +1`. */
+export function blockingLabel(info: LoadInfo): string {
+  const blocked = blocking(info).map((n) => n.code);
   return blocked.length > 1 ? `${blocked[0]} +${blocked.length - 1}` : (blocked[0] ?? "");
 }
 
@@ -35,20 +31,24 @@ export function worstLoad(states: (LoadState | undefined)[]): LoadState | null {
   return worst;
 }
 
-/** Why a row matched the search when its name did not: a linked song or a zone's tone. */
+/**
+ * Why a row matched the search when its name did not. Says nothing unless it can name the field
+ * that actually contains the query.
+ */
 export function matchNote(asset: Asset, search: string, songs: Song[]): string {
   const q = search.trim().toLowerCase();
   if (!q || asset.fantom_name.toLowerCase().includes(q)) return "";
+  const has = (text: string) => text.toLowerCase().includes(q);
   const song = songs.find(
-    (s) =>
-      s.links.some((l) => l.asset_id === asset.id) && `${s.title} ${s.artist}`.toLowerCase().includes(q),
+    (s) => s.links.some((l) => l.asset_id === asset.id) && has(`${s.title} ${s.artist}`),
   );
-  if (song) return `song: ${song.title}`;
+  if (song) return `song: ${song.title}${song.artist ? ` (${song.artist})` : ""}`;
   if (asset.detail.kind === "scene") {
-    const zone = asset.detail.zones.find(
-      (z) => z.tone.toLowerCase().includes(q),
-    );
+    const zone = asset.detail.zones.find((z) => z.state !== "unused" && has(z.tone));
     if (zone) return `zone ${zone.number}: ${zone.tone}`;
   }
+  if (has(asset.memo)) return `memo: ${asset.memo}`;
+  if (has(asset.note)) return `note: ${asset.note}`;
+  if (has(asset.imported_name)) return `imported as ${asset.imported_name}`;
   return "";
 }
