@@ -8,3 +8,58 @@
 node = "26.13.0"
 pnpm = "12.18.0"
 rust = { version = "1.99.1", components = "rustfmt,clippy" }
+
+# `mise run <task>`, or `mise tasks` to list them. `check` runs what CI runs.
+[tasks.install]
+description = "Install the desktop app's JS dependencies"
+dir = "desktop"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.app]
+description = "Run the desktop app in development"
+dir = "desktop"
+depends = ["install"]
+run = "pnpm app"
+
+[tasks.cli]
+description = "Run the fantom CLI, e.g. `mise run cli -- --help`"
+run = "cargo run -q -p fantom-cli --"
+
+[tasks.build]
+description = "Build the Rust workspace and the desktop front end"
+depends = ["build:rust", "build:web"]
+
+[tasks."build:rust"]
+description = "Build the Rust workspace"
+run = "cargo build --workspace"
+
+[tasks."build:web"]
+description = "Typecheck and bundle the desktop front end"
+dir = "desktop"
+depends = ["install"]
+run = "pnpm build"
+
+[tasks."build:app"]
+description = "Build the release desktop app bundle"
+dir = "desktop"
+depends = ["install"]
+run = "pnpm app:build"
+
+[tasks.test]
+description = "Run the Rust tests"
+run = "cargo test --workspace"
+
+[tasks.fmt]
+description = "Format the Rust code"
+run = "cargo fmt --all"
+
+[tasks.lint]
+description = "Check formatting and run clippy as CI does"
+run = [
+  "cargo fmt --all --check",
+  "cargo clippy --workspace --all-targets --locked -- -D warnings",
+]
+
+[tasks.check]
+description = "Everything CI checks"
+depends = ["lint", "test", "build:web"]
