@@ -92,7 +92,8 @@ fn a_list_row_serialises_with_the_fields_the_list_reads() {
         id: 1,
         kind: AssetKind::Scene,
         fantom_name: "Ballad Rhodes".into(),
-        imported_name: "Ballad Rhodes".into(),
+        // The row leaves an imported name equal to the FANTOM name empty.
+        imported_name: String::new(),
         note: String::new(),
         memo: String::new(),
         engine: "ZEN-Core".into(),
